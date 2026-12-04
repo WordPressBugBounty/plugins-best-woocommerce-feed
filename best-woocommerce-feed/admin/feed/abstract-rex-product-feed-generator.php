@@ -959,7 +959,9 @@ abstract class Rex_Product_Feed_Abstract_Generator
             update_post_meta( $this->id, '_rex_feed_wcml_currency', $wcml_currency );
         }
 
-        $this->feed_config= $feed_rules[ 'fc' ] ?? [];
+        $this->feed_config = isset( $feed_rules['fc'] ) && is_array( $feed_rules['fc'] )
+            ? ( function_exists( 'rex_feed_sanitize_row_keys' ) ? rex_feed_sanitize_row_keys( $feed_rules['fc'] ) : $feed_rules['fc'] )
+            : array();
 
         $result = array_filter($this->feed_config, function ($item) {
             return isset($item['attr'], $item['meta_key']) &&
@@ -992,6 +994,10 @@ abstract class Rex_Product_Feed_Abstract_Generator
             reset( $this->feed_filters );
             $key = key( $this->feed_filters );
             unset( $this->feed_filters[ $key ] );
+
+            if ( function_exists( 'rex_feed_sanitize_row_keys' ) && is_array( $this->feed_filters ) ) {
+                $this->feed_filters = rex_feed_sanitize_row_keys( $this->feed_filters, true );
+            }
 
             // save the feed_rules_filter into feed post_meta.
             if ( $this->batch == 1 && !empty( $this->feed_filters ) ) {

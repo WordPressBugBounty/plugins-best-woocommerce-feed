@@ -94,6 +94,11 @@ class AjaxController {
 		$ff = $this->decode_rows( $payload['ff'] ?? '' );
 		$fr = $this->decode_rows( $payload['fr'] ?? '' );
 
+		if ( function_exists( 'rex_feed_sanitize_row_keys' ) ) {
+			$fc = rex_feed_sanitize_row_keys( $fc );
+			$ff = rex_feed_sanitize_row_keys( $ff, true );
+		}
+
 		// Only fc/ff — matches exactly what save_draft_feed_meta() writes
 		// directly. `_rex_feed_feed_config_rules` (fr) is NOT written here:
 		// that key belongs exclusively to the Pro plugin's own

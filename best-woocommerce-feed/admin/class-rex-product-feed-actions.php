@@ -194,18 +194,24 @@ class Rex_Product_Feed_Actions {
 			}
 		}
 
-		if ( isset( $feed_data[ 'fc' ] ) ) {
-			if ( 0 !== (int)array_key_first( $feed_data[ 'fc' ] ) ) {
-				array_shift( $feed_data[ 'fc' ] );
+		if ( isset( $feed_data['fc'] ) && is_array( $feed_data['fc'] ) ) {
+			if ( 0 !== (int) array_key_first( $feed_data['fc'] ) ) {
+				array_shift( $feed_data['fc'] );
 			}
-			update_post_meta( $post_id, '_rex_feed_feed_config', $feed_data[ 'fc' ] );
+			$sanitized_fc = function_exists( 'rex_feed_sanitize_row_keys' )
+				? rex_feed_sanitize_row_keys( $feed_data['fc'] )
+				: $feed_data['fc'];
+			update_post_meta( $post_id, '_rex_feed_feed_config', $sanitized_fc );
 		}
 
-		if ( isset( $feed_data[ 'ff' ] ) ) {
-			if ( 0 !== (int)array_key_first( $feed_data[ 'ff' ] ) ) {
-				array_shift( $feed_data[ 'ff' ] );
+		if ( isset( $feed_data['ff'] ) && is_array( $feed_data['ff'] ) ) {
+			if ( 0 !== (int) array_key_first( $feed_data['ff'] ) ) {
+				array_shift( $feed_data['ff'] );
 			}
-			update_post_meta( $post_id, '_rex_feed_feed_config_filter', $feed_data[ 'ff' ] );
+			$sanitized_ff = function_exists( 'rex_feed_sanitize_row_keys' )
+				? rex_feed_sanitize_row_keys( $feed_data['ff'], true )
+				: $feed_data['ff'];
+			update_post_meta( $post_id, '_rex_feed_feed_config_filter', $sanitized_ff );
 		}
 
 		if ( isset( $feed_data[ 'rex_feed_custom_filter_option_btn' ] ) ) {

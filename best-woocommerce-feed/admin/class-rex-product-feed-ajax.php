@@ -1828,6 +1828,49 @@ class Rex_Product_Feed_Ajax {
 
 
     /**
+     * Resolve a candidate feed file path and confirm it is a regular file inside uploads/rex-feed/.
+     *
+     * Resolves both the uploads feed directory and the target path with realpath() so traversal
+     * segments, sibling prefix collisions, and symlinks pointing outside rex-feed/ are rejected
+     * while hosts with a symlinked uploads directory continue to work.
+     *
+     * @since x.x.x
+     *
+     * @param string $path Candidate filesystem path to validate.
+     * @return string|null Canonical file path inside uploads/rex-feed/, or null when invalid.
+     */
+    private static function resolve_deletable_feed_file( string $path ): ?string {
+        if ( '' === trim( $path ) ) {
+            return null;
+        }
+
+        $upload_dir = wp_upload_dir();
+        if ( ! empty( $upload_dir['error'] ) || empty( $upload_dir['basedir'] ) ) {
+            return null;
+        }
+
+        $feed_dir = realpath( trailingslashit( $upload_dir['basedir'] ) . 'rex-feed' );
+        if ( false === $feed_dir || ! is_dir( $feed_dir ) ) {
+            return null;
+        }
+
+        $real_target = realpath( $path );
+        if ( false === $real_target || ! is_file( $real_target ) ) {
+            return null;
+        }
+
+        $allowed_prefix    = trailingslashit( wp_normalize_path( $feed_dir ) );
+        $normalized_target = wp_normalize_path( $real_target );
+
+        if ( 0 !== strpos( $normalized_target, $allowed_prefix ) ) {
+            return null;
+        }
+
+        return $real_target;
+    }
+
+
+    /**
      * Helper to clean up batch generation state and metadata for a specific feed.
      *
      * @param int $feed_id Feed post ID.
@@ -1878,12 +1921,15 @@ class Rex_Product_Feed_Ajax {
         delete_post_meta( $feed_id, 'generation_start_time' );
 
         // Clean up temporary XML/CSV files and meta.
-        $temp_xml_url = get_post_meta( $feed_id, '_rex_feed_temp_xml_file', true ) ?: get_post_meta( $feed_id, 'rex_feed_temp_xml_file', true );
-        if ( $temp_xml_url ) {
+        $temp_xml_url = get_post_meta( $feed_id, '_rex_feed_temp_xml_file', true );
+        if ( is_string( $temp_xml_url ) && '' !== $temp_xml_url ) {
             $upload_dir = wp_upload_dir();
-            $temp_path  = str_replace( $upload_dir['baseurl'], $upload_dir['basedir'], $temp_xml_url );
-            if ( file_exists( $temp_path ) ) {
-                @unlink( $temp_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            if ( empty( $upload_dir['error'] ) && ! empty( $upload_dir['baseurl'] ) && ! empty( $upload_dir['basedir'] ) ) {
+                $temp_path = str_replace( $upload_dir['baseurl'], $upload_dir['basedir'], $temp_xml_url );
+                $safe_path = self::resolve_deletable_feed_file( $temp_path );
+                if ( null !== $safe_path ) {
+                    wp_delete_file( $safe_path );
+                }
             }
         }
         delete_post_meta( $feed_id, '_rex_feed_temp_xml_file' );
@@ -1892,8 +1938,11 @@ class Rex_Product_Feed_Ajax {
         // Clean up guard run meta and backup if present.
         if ( class_exists( 'Rex_Feed_Product_Count_Guard' ) ) {
             $run = get_post_meta( $feed_id, Rex_Feed_Product_Count_Guard::RUN_META, true );
-            if ( is_array( $run ) && ! empty( $run['backup_path'] ) && file_exists( $run['backup_path'] ) ) {
-                @unlink( $run['backup_path'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            if ( is_array( $run ) && ! empty( $run['backup_path'] ) && is_string( $run['backup_path'] ) ) {
+                $safe_backup_path = self::resolve_deletable_feed_file( $run['backup_path'] );
+                if ( null !== $safe_backup_path ) {
+                    wp_delete_file( $safe_backup_path );
+                }
             }
             delete_post_meta( $feed_id, Rex_Feed_Product_Count_Guard::RUN_META );
         }
@@ -1956,14 +2005,8 @@ class Rex_Product_Feed_Ajax {
                 'posts_per_page' => -1,
                 'fields'         => 'ids',
                 'meta_query'     => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-                    'relation' => 'OR',
                     array(
                         'key'     => '_rex_feed_status',
-                        'value'   => array( 'processing', 'In queue' ),
-                        'compare' => 'IN',
-                    ),
-                    array(
-                        'key'     => 'rex_feed_status',
                         'value'   => array( 'processing', 'In queue' ),
                         'compare' => 'IN',
                     ),

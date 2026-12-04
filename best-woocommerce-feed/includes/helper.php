@@ -746,6 +746,39 @@ if ( !function_exists( 'rex_feed_get_sanitized_get_post' ) ) {
 }
 
 
+if ( ! function_exists( 'rex_feed_sanitize_row_keys' ) ) {
+	/**
+	 * Filter feed configuration or filter row arrays to keep only safe row keys.
+	 *
+	 * Keeps integer keys and string keys matching /^[A-Za-z0-9_-]+$/ and drops
+	 * any other keys to prevent DOM/attribute injection via array keys.
+	 *
+	 * @since 7.16.2
+	 *
+	 * @param array $rows   Raw configuration or filter rows keyed by row ID.
+	 * @param bool  $nested Whether to also sanitize keys of child arrays (for grouped filters).
+	 * @return array Sanitized rows with only valid keys retained.
+	 */
+	function rex_feed_sanitize_row_keys( array $rows, bool $nested = false ): array {
+		$sanitized = array();
+
+		foreach ( $rows as $key => $value ) {
+			if ( ! is_int( $key ) && ( ! is_string( $key ) || 1 !== preg_match( '/^[A-Za-z0-9_-]+$/', $key ) ) ) {
+				continue;
+			}
+
+			if ( $nested && is_array( $value ) ) {
+				$value = rex_feed_sanitize_row_keys( $value, false );
+			}
+
+			$sanitized[ $key ] = $value;
+		}
+
+		return $sanitized;
+	}
+}
+
+
 if ( !function_exists( 'rex_feed_is_valid_xml' ) ) {
 	/**
 	 * @desc Check if a given xml file is valid.

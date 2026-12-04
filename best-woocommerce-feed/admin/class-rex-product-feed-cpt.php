@@ -27,8 +27,41 @@ class Rex_Product_CPT {
 	 */
 	public function register_cpt() {
 		$this->create_post_type();
+		$this->register_protected_legacy_meta();
 		add_filter( 'manage_product-feed_posts_columns', array( $this, 'product_feed_custom_columns' ) );
 		add_action( 'manage_product-feed_posts_custom_column', array( $this, 'fill_product_feed_columns' ), 10, 2 );
+	}
+
+	/**
+	 * Restrict user-level writes to legacy unprotected feed meta keys.
+	 *
+	 * Prevents lower-privileged users from writing legacy non-underscored meta keys
+	 * via XML-RPC, REST, or custom-field handlers without affecting internal PHP updates.
+	 *
+	 * @since x.x.x
+	 *
+	 * @return void
+	 */
+	private function register_protected_legacy_meta(): void {
+		$legacy_meta_keys = array(
+			'rex_feed_temp_xml_file',
+			'rex_feed_status',
+		);
+
+		foreach ( $legacy_meta_keys as $meta_key ) {
+			register_post_meta(
+				'product-feed',
+				$meta_key,
+				array(
+					'type'          => 'string',
+					'single'        => true,
+					'show_in_rest'  => false,
+					'auth_callback' => static function () {
+						return current_user_can( 'manage_options' );
+					},
+				)
+			);
+		}
 	}
 
 	/**

@@ -1294,6 +1294,31 @@
     }
 
     /**
+     * Build a custom action link paragraph as DOM nodes to avoid HTML injection.
+     *
+     * @since 7.16.2
+     * @param {string} id         Element ID attribute.
+     * @param {string} url        Destination URL for the link.
+     * @param {string} label      Link text.
+     * @param {string} marginLeft CSS margin-left value.
+     * @return {jQuery} Paragraph jQuery element containing the anchor.
+     */
+    function build_custom_button(id, url, label, marginLeft) {
+        const $anchor = $("<a>")
+            .attr("href", url)
+            .attr("target", "_blank")
+            .addClass("rex_cat_map")
+            .css("font-size", "10px")
+            .text(label);
+
+        return $("<p>")
+            .attr("id", id)
+            .addClass("rex_cat_map")
+            .css({ "margin-top": "5px", "margin-left": marginLeft })
+            .append($anchor);
+    }
+
+    /**
      * Category mapping button
      * @param event
      */
@@ -1303,33 +1328,25 @@
         attr_tr.each(function (index, _element) {
             if (index) {
                 let row_id = $(this).attr("data-row-id");
-                let opt_group_label = $('select[name="fc[' + row_id + '][meta_key]"] :selected')
-                    .parent()
-                    .attr("label");
-                let meta_val = $('select[name="fc[' + row_id + '][meta_key]"]').val();
+                if (typeof row_id === "undefined") {
+                    return;
+                }
+                let $meta_select = $(this).find("select.attr-val-dropdown").first();
+                let opt_group_label = $meta_select.find(":selected").parent().attr("label");
+                let meta_val = $meta_select.val();
 
                 if ("Category Map" === opt_group_label) {
-                    let url = rex_wpfm_ajax.category_mapping_url + "&wpfm-expand=" + meta_val;
-                    $('select[name="fc[' + row_id + '][meta_key]"]')
+                    let url = rex_wpfm_ajax.category_mapping_url + "&wpfm-expand=" + encodeURIComponent(meta_val || "");
+                    $meta_select
                         .parent()
-                        .append(
-                            "<p style='margin-top: 5px; margin-left: 0px' class='rex_cat_map' id='rex_cat_map_" + row_id + "'><a style='font-size: 10px;' class='rex_cat_map' href='" + url + "' target='_blank'>" + config_btn + "</a></p>"
-                        );
+                        .append(build_custom_button("rex_cat_map_" + row_id, url, config_btn, "0px"));
                 }
 
                 if ("title" === meta_val) {
-                    let url = "https://rextheme.com/docs/how-to-merge-multiple-attributes-values-together-with-the-combined-fields-feature/?utm_source=plugin&utm_medium=combined_attributes_link&utm_campaign=pfm_plugin\n";
-                    $('select[name="fc[' + row_id + '][meta_key]"]')
+                    let url = "https://rextheme.com/docs/how-to-merge-multiple-attributes-values-together-with-the-combined-fields-feature/?utm_source=plugin&utm_medium=combined_attributes_link&utm_campaign=pfm_plugin";
+                    $meta_select
                         .parent()
-                        .append(
-                            "<p style='margin-top: 5px; margin-left: 0px' class='rex_cat_map' id='rex_opt_title_btn_" +
-                                row_id +
-                                "'><a style='font-size: 10px;' class='rex_cat_map' href='" +
-                                url +
-                                "' target='_blank'>" +
-                                optimize_pr_title_btn +
-                                "</a></p>"
-                        );
+                        .append(build_custom_button("rex_opt_title_btn_" + row_id, url, optimize_pr_title_btn, "0px"));
                 }
             }
         });
@@ -1341,58 +1358,35 @@
      * @since 7.2.19
      */
     function render_custom_buttons_on_change() {
-        let rowId = $(this).parent().parent().parent().attr("data-row-id");
+        let rowId = $(this).closest("tr").attr("data-row-id");
+        if (typeof rowId === "undefined") {
+            return;
+        }
         let selected_val = $(this).val();
         let opt_group_label = $("option:selected", this).parent().attr("label");
+        let cat_map_selector = "#" + $.escapeSelector("rex_cat_map_" + rowId);
+        let opt_title_selector = "#" + $.escapeSelector("rex_opt_title_btn_" + rowId);
 
         if ("Category Map" === opt_group_label) {
-            let url = rex_wpfm_ajax.category_mapping_url + "&wpfm-expand=" + selected_val;
+            let url = rex_wpfm_ajax.category_mapping_url + "&wpfm-expand=" + encodeURIComponent(selected_val || "");
 
-            if ($("#rex_cat_map_" + rowId).length === 0) {
-                $(this)
-                    .parent()
-                    .append("<p style='margin-top: 5px; margin-left: 5px' class='rex_cat_map' id='rex_cat_map_" + rowId + "'><a style='font-size: 10px;' class='rex_cat_map' href='" + url + "' target='_blank'>" + config_btn + "</a></p>");
-            } else {
-                $("#rex_cat_map_" + rowId).remove();
-                $(this)
-                    .parent()
-                    .append("<p style='margin-top: 5px; margin-left: 5px' class='rex_cat_map' id='rex_cat_map_" + rowId + "'><a style='font-size: 10px;' class='rex_cat_map' href='" + url + "' target='_blank'>" + config_btn + "</a></p>");
-            }
+            $(cat_map_selector).remove();
+            $(this)
+                .parent()
+                .append(build_custom_button("rex_cat_map_" + rowId, url, config_btn, "5px"));
         } else {
-            $("#rex_cat_map_" + rowId).remove();
+            $(cat_map_selector).remove();
         }
 
         if ("title" === selected_val) {
-            let url = "https://rextheme.com/docs/how-to-merge-multiple-attributes-values-together-with-the-combined-fields-feature/?utm_source=plugin&utm_medium=combined_attributes_link&utm_campaign=pfm_plugin\n";
+            let url = "https://rextheme.com/docs/how-to-merge-multiple-attributes-values-together-with-the-combined-fields-feature/?utm_source=plugin&utm_medium=combined_attributes_link&utm_campaign=pfm_plugin";
 
-            if ($("#rex_opt_title_btn_" + rowId).length === 0) {
-                $(this)
-                    .parent()
-                    .append(
-                        "<p style='margin-top: 5px; margin-left: 5px' class='rex_cat_map' id='rex_opt_title_btn_" +
-                            rowId +
-                            "'><a style='font-size: 10px;' class='rex_cat_map' href='" +
-                            url +
-                            "' target='_blank'>" +
-                            optimize_pr_title_btn +
-                            "</a></p>"
-                    );
-            } else {
-                $("#rex_opt_title_btn_" + rowId).remove();
-                $(this)
-                    .parent()
-                    .append(
-                        "<p style='margin-top: 5px; margin-left: 5px' class='rex_cat_map' id='rex_opt_title_btn_" +
-                            rowId +
-                            "'><a style='font-size: 10px;' class='rex_cat_map' href='" +
-                            url +
-                            "' target='_blank'>" +
-                            optimize_pr_title_btn +
-                            "</a></p>"
-                    );
-            }
+            $(opt_title_selector).remove();
+            $(this)
+                .parent()
+                .append(build_custom_button("rex_opt_title_btn_" + rowId, url, optimize_pr_title_btn, "5px"));
         } else {
-            $("#rex_opt_title_btn_" + rowId).remove();
+            $(opt_title_selector).remove();
         }
     }
 

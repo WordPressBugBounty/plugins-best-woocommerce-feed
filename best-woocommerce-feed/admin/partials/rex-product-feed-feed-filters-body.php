@@ -11,7 +11,7 @@ if(!has_cfo_key($conditions)) {
 ?>
 
 <!-- Template for cloning new groups/rows (hidden) -->
-<div class="rex-or-markup-area" data-row-id="<?php echo esc_html($rand_key); ?>" style="display: none;">
+<div class="rex-or-markup-area" data-row-id="<?php echo esc_attr( $rand_key ); ?>" style="display: none;">
 
     <div class="rex-custom-filter-dropdown" tabindex="0" >
         <div class="rex-custom-filter-dropdown__selected">
@@ -46,7 +46,7 @@ if(!has_cfo_key($conditions)) {
     <div class="flex-table-and-box or-markup">
 
         <!-- Template for additional inner rows with AND/OR dropdown -->
-        <div class="flex-table-group-and-or-box-content" data-row-id="<?php echo esc_html($rand_key); ?>" style="display: none;">
+        <div class="flex-table-group-and-or-box-content" data-row-id="<?php echo esc_attr( $rand_key ); ?>" style="display: none;">
 
             <?php
             $options = ['AND', 'OR']; // dynamic data
@@ -106,7 +106,7 @@ if(!has_cfo_key($conditions)) {
         </div>
 
         <!-- Template for first inner row (with hidden AND/OR dropdown) -->
-        <div class="flex-table-group-and-or-box-content" data-row-id="<?php echo esc_html($rand_key); ?>">
+        <div class="flex-table-group-and-or-box-content" data-row-id="<?php echo esc_attr( $rand_key ); ?>">
 
             <?php
             $options = ['AND', 'OR']; // dynamic data
@@ -200,7 +200,7 @@ if(!has_cfo_key($conditions)) {
     $first_numeric_filter_key = $numeric_filter_keys ? array_key_first($numeric_filter_keys) : null;
     ?>
 
-    <div class="rex-or-markup-area" data-row-id="<?php echo esc_html($key1); ?>">
+    <div class="rex-or-markup-area" data-row-id="<?php echo esc_attr( $key1 ); ?>">
 
         <!-- Group-level CFO dropdown (always rendered, hidden for first group) -->
         <div class="rex-custom-filter-dropdown" tabindex="0" data-group-cfo="<?php echo esc_attr($key1); ?>"<?php echo $group_display_style; ?>>
@@ -252,7 +252,7 @@ if(!has_cfo_key($conditions)) {
                     $filter_display_style = $is_first_filter_in_group ? ' style="display: none;"' : '';
                     ?>
 
-                    <div class="flex-table-group-and-or-box-content" data-row-id="<?php echo esc_html($key2); ?>">
+                    <div class="flex-table-group-and-or-box-content" data-row-id="<?php echo esc_attr( $key2 ); ?>">
 
                         <!-- Filter-level CFO dropdown (always rendered, hidden for first in group) -->
                         <div class="rex-custom-filter-dropdown" tabindex="0" data-filter-cfo="<?php echo esc_attr($key1); ?>-<?php echo esc_attr($key2); ?>"<?php echo $filter_display_style; ?>>

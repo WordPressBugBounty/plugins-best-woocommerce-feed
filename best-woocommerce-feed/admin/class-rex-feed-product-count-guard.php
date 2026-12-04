@@ -1126,18 +1126,38 @@ HTML;
 	/**
 	 * Deletes only feature-owned backup or rejected files inside the feed directory.
 	 *
+	 * Resolves both the uploads feed directory and candidate path via realpath() so
+	 * dot-dot traversal and symlinks pointing outside uploads/rex-feed/ are rejected.
+	 *
+	 * @since x.x.x
+	 *
 	 * @param string $path Candidate path checked before deletion to protect unrelated files.
 	 *
 	 * @return void
 	 */
 	private static function delete_owned_file( $path ) {
-		$uploads   = wp_upload_dir();
-		$feed_dir  = wp_normalize_path( trailingslashit( $uploads['basedir'] ) . 'rex-feed/' );
-		$path      = wp_normalize_path( (string) $path );
-		$file_name = wp_basename( $path );
+		if ( ! is_string( $path ) || '' === trim( $path ) ) {
+			return;
+		}
 
-		if ( 0 === strpos( $path, $feed_dir ) && ( 0 === strpos( $file_name, 'error-feed-' ) || 0 === strpos( $file_name, '.wpfm-valid-' ) ) && file_exists( $path ) ) {
-			wp_delete_file( $path );
+		$uploads = wp_upload_dir();
+		if ( ! empty( $uploads['error'] ) || empty( $uploads['basedir'] ) ) {
+			return;
+		}
+
+		$feed_dir    = realpath( trailingslashit( $uploads['basedir'] ) . 'rex-feed' );
+		$real_target = realpath( $path );
+
+		if ( false === $feed_dir || false === $real_target || ! is_dir( $feed_dir ) || ! is_file( $real_target ) ) {
+			return;
+		}
+
+		$allowed_prefix    = trailingslashit( wp_normalize_path( $feed_dir ) );
+		$normalized_target = wp_normalize_path( $real_target );
+		$file_name         = wp_basename( $normalized_target );
+
+		if ( 0 === strpos( $normalized_target, $allowed_prefix ) && ( 0 === strpos( $file_name, 'error-feed-' ) || 0 === strpos( $file_name, '.wpfm-valid-' ) ) ) {
+			wp_delete_file( $real_target );
 		}
 	}
 

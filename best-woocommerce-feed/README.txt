@@ -5,7 +5,7 @@ Tags: google shopping, facebook catalog, google merchant center, woocommerce, pr
 Requires at least: 6.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 7.16.1
+Stable tag: 7.16.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -421,6 +421,10 @@ You can use the WordPress support forum, product documentation, video tutorials,
 == Changelog ==
 
 = Product feed manager (Free) =
+
+= 7.16.2 (2026-12-03) =
+* Security: Confine Clear Batch temporary feed and guard backup file deletions strictly to uploads/rex-feed/ and restrict legacy feed meta keys to administrators
+* Security: Sanitize and escape feed configuration row IDs and DOM sinks to prevent XSS
 
 = 7.16.1 (2026-11-26) =
 * Fix: Rebuild Custom Filter queries per request to prevent empty feed generation when using contains or does not contain conditions on sites with persistent object caching

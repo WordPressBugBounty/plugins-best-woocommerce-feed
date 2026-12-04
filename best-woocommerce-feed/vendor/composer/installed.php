@@ -3,7 +3,7 @@
         'name' => 'rextheme/best-woocommerce-feed',
         'pretty_version' => 'dev-master',
         'version' => 'dev-master',
-        'reference' => 'ed382d3290e6c2129c9d7fd2aec32f6525ca795a',
+        'reference' => '946c377a1ca2b78fc8c04b3e7322b3fa0872d365',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -58,7 +58,7 @@
         'rextheme/best-woocommerce-feed' => array(
             'pretty_version' => 'dev-master',
             'version' => 'dev-master',
-            'reference' => 'ed382d3290e6c2129c9d7fd2aec32f6525ca795a',
+            'reference' => '946c377a1ca2b78fc8c04b3e7322b3fa0872d365',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

@@ -138,7 +138,7 @@ $keyy = rand(999, 3000); ?>
         }
     }
 	?>
-    <tr data-row-id="<?php echo esc_html($key); ?>">
+    <tr data-row-id="<?php echo esc_attr( $key ); ?>">
         <td data-title="Attributes : " style="width:15%">
             <div class="attributes-wrapper">
                 <p class="attr-full-name" style="display: none"></p>
