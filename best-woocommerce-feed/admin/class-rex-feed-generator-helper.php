@@ -7,6 +7,24 @@
 
 class Rex_Feed_Generator_Helper {
     /**
+     * Format version of the filesystem cache files.
+     * Caches written with an older (or missing) version are never reused.
+     *
+     * Version 1 (implicit, no `v` key in .meta) wrote array feeds (CSV) as
+     * "ArrayArray..." because they were passed to file_put_contents() as-is.
+     *
+     * @since 7.16.3
+     */
+    const FS_CACHE_FORMAT_VERSION = 2;
+
+    /**
+     * Option holding the filesystem cache format the cache directory was last purged for.
+     *
+     * @since 7.16.3
+     */
+    const FS_CACHE_FORMAT_OPTION = 'wpfm_fs_cache_format_version';
+
+    /**
      * @return string 'database' or 'filesystem'
      */
     private static function wpfm_get_cache_driver() {
@@ -27,7 +45,31 @@ class Rex_Feed_Generator_Helper {
         if ( ! is_writable( $dir ) ) {
             return false;
         }
+        self::wpfm_maybe_purge_outdated_fs_cache( $dir );
         return $dir;
+    }
+
+    /**
+     * One-time removal of cache files written by an older cache format,
+     * so caches broken by earlier versions are never reused.
+     *
+     * Runs lazily on first filesystem cache access, so it works however the
+     * plugin was updated (dashboard, FTP, WP-CLI).
+     *
+     * @param string $dir Cache directory.
+     * @since 7.16.3
+     */
+    private static function wpfm_maybe_purge_outdated_fs_cache( $dir ) {
+        if ( (int) get_option( self::FS_CACHE_FORMAT_OPTION, 0 ) >= self::FS_CACHE_FORMAT_VERSION ) {
+            return;
+        }
+
+        $files = array_merge( glob( $dir . '/*.cache' ) ?: [], glob( $dir . '/*.meta' ) ?: [] );
+        foreach ( $files as $f ) {
+            @unlink( $f ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+        }
+
+        update_option( self::FS_CACHE_FORMAT_OPTION, self::FS_CACHE_FORMAT_VERSION );
     }
 
     /**
@@ -113,6 +155,11 @@ class Rex_Feed_Generator_Helper {
             return true;
         }
 
+        // Caches from an older format (e.g. CSV batches stored as "ArrayArray...") are not reusable.
+        if ( ! isset( $meta['v'] ) || (int) $meta['v'] !== self::FS_CACHE_FORMAT_VERSION ) {
+            return true;
+        }
+
         $cached_product_ids   = $meta['ids'];
         $current_batch_length = get_option( 'rex-wpfm-product-per-batch', WPFM_FREE_MAX_PRODUCT_LIMIT );
         $cache_batch_size     = isset( $meta['size'] ) ? (string) $meta['size'] : '0';
@@ -138,7 +185,22 @@ class Rex_Feed_Generator_Helper {
 
         if ( empty( $modified_products ) && empty( $deleted_product_ids ) && empty( $new_product_ids )
             && $cache_batch_size === (string) $current_batch_length ) {
-            $feed = file_get_contents( $cache_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+            $cached_feed = file_get_contents( $cache_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+            if ( false === $cached_feed ) {
+                return true;
+            }
+
+            // Array feeds (CSV) are stored serialized; decode them back to rows.
+            if ( isset( $meta['type'] ) && 'array' === $meta['type'] ) {
+                $cached_feed = is_serialized( $cached_feed )
+                    ? @unserialize( $cached_feed, [ 'allowed_classes' => false ] ) // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+                    : false;
+                if ( ! is_array( $cached_feed ) || empty( $cached_feed ) ) {
+                    return true;
+                }
+            }
+
+            $feed = $cached_feed;
             return false;
         }
 
@@ -194,11 +256,28 @@ class Rex_Feed_Generator_Helper {
             return;
         }
 
-        $batch_size = get_option( 'rex-wpfm-product-per-batch', WPFM_FREE_MAX_PRODUCT_LIMIT );
-        $meta       = wp_json_encode( [ 'ids' => array_values( $products ), 'size' => (int) $batch_size ] );
+        $cache_file = $dir . "/feed-{$feed_id}-batch-{$batch}.cache";
+        $meta_file  = $dir . "/feed-{$feed_id}-batch-{$batch}.meta";
 
-        file_put_contents( $dir . "/feed-{$feed_id}-batch-{$batch}.cache", $feed );  // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
-        file_put_contents( $dir . "/feed-{$feed_id}-batch-{$batch}.meta", $meta );   // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+        // CSV feeds are an array of rows; file_put_contents() would flatten them to "ArrayArray...".
+        $type    = is_array( $feed ) ? 'array' : 'string';
+        $payload = 'array' === $type ? serialize( $feed ) : (string) $feed; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+
+        $batch_size = get_option( 'rex-wpfm-product-per-batch', WPFM_FREE_MAX_PRODUCT_LIMIT );
+        $meta       = wp_json_encode(
+            [
+                'ids'  => array_values( $products ),
+                'size' => (int) $batch_size,
+                'type' => $type,
+                'v'    => self::FS_CACHE_FORMAT_VERSION,
+            ]
+        );
+
+        if ( false === file_put_contents( $cache_file, $payload ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+            @unlink( $meta_file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            return;
+        }
+        file_put_contents( $meta_file, $meta ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
     }
 
     /**

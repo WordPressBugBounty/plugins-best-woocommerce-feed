@@ -3208,6 +3208,26 @@ class Rex_Product_Data_Retriever {
 	}
 
 	/**
+	 * Strip HTML tags while keeping words apart.
+	 *
+	 * Block-level tags and <br> (raw or entity-encoded) and line breaks are turned
+	 * into a space before stripping, so text from separate headings, paragraphs,
+	 * list items or lines does not merge into one word. Inline tags (e.g. <strong>)
+	 * are removed without adding a space. Runs of whitespace collapse to one space.
+	 *
+	 * @param string $val Attribute value.
+	 *
+	 * @return string
+	 */
+	protected function strip_tags_keep_word_spacing( $val ) {
+		$block_tags = 'address|article|aside|blockquote|br|caption|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tbody|td|tfoot|th|thead|tr|ul';
+		$val        = preg_replace( '#(?:<|&lt;)\s*/?\s*(?:' . $block_tags . ')\b.*?(?:>|&gt;)#is', ' ', (string) $val );
+		$val        = preg_replace( '/(?:<|&lt;).*?(?:>|&gt;)/', '', $val );
+		$val        = wp_strip_all_tags( $val );
+		return trim( preg_replace( '/\s+/', ' ', $val ) );
+	}
+
+	/**
 	 * Escape a value with specific escape method.
 	 *
 	 * @param string $val Attribute value.
@@ -3218,9 +3238,7 @@ class Rex_Product_Data_Retriever {
 	protected function maybe_escape( $val, $escape ) {
 		switch ( $escape ) {
 			case 'strip_tags':
-				$val            = preg_replace( '/(?:<|&lt;).*?(?:>|&gt;)/', '', $val );
-				$striped_string = wp_strip_all_tags( $val );
-				return trim( $striped_string );
+				return $this->strip_tags_keep_word_spacing( $val );
 			case 'utf_8_encode':
 				return iconv('ISO-8859-1', 'UTF-8', $val );
 			case 'htmlentities':
@@ -3233,15 +3251,9 @@ class Rex_Product_Data_Retriever {
 			case 'remove_tab':
 				return trim( preg_replace( '/\t+/', '', $val ) );
 			case 'remove_shortcodes_and_tags':
-				$val            = preg_replace( '/(?:<|&lt;).*?(?:>|&gt;)/', '', $val );
-				$striped_string = wp_strip_all_tags( $val );
-				if ( ' ' === substr( $striped_string, -1 ) ) {
-					$striped_string = preg_replace( '#\[[^\]]+\]#', '', $striped_string );
-					return rtrim( strip_shortcodes( $striped_string ) );
-				}
-
+				$striped_string = $this->strip_tags_keep_word_spacing( $val );
 				$striped_string = preg_replace( '#\[[^\]]+\]#', '', $striped_string );
-				return strip_shortcodes( $striped_string );
+				return trim( preg_replace( '/\s+/', ' ', strip_shortcodes( $striped_string ) ) );
 
 			case 'remove_shortcodes':
 				$val = preg_replace( '#\[[^\]]+\]#', '', $val );

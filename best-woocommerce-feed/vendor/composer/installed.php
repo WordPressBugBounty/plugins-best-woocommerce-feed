@@ -3,7 +3,7 @@
         'name' => 'rextheme/best-woocommerce-feed',
         'pretty_version' => 'dev-master',
         'version' => 'dev-master',
-        'reference' => '946c377a1ca2b78fc8c04b3e7322b3fa0872d365',
+        'reference' => '68b92454988c1a50e5a7e20a506954871f264e6e',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -29,12 +29,14 @@
             'dev_requirement' => false,
         ),
         'linno/telemetry' => array(
-            'pretty_version' => 'dev-posthog',
-            'version' => 'dev-posthog',
-            'reference' => 'f0dbe9b0eb5ce3703e7726da2e1efea8ed82932b',
+            'pretty_version' => 'dev-master',
+            'version' => 'dev-master',
+            'reference' => 'd88b0256d80fb3eda60f9f5e34f27f183ce4df6d',
             'type' => 'library',
             'install_path' => __DIR__ . '/../linno/telemetry',
-            'aliases' => array(),
+            'aliases' => array(
+                0 => '9999999-dev',
+            ),
             'dev_requirement' => false,
         ),
         'philipnewcomer/wp-ajax-helper' => array(
@@ -58,7 +60,7 @@
         'rextheme/best-woocommerce-feed' => array(
             'pretty_version' => 'dev-master',
             'version' => 'dev-master',
-            'reference' => '946c377a1ca2b78fc8c04b3e7322b3fa0872d365',
+            'reference' => '68b92454988c1a50e5a7e20a506954871f264e6e',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
