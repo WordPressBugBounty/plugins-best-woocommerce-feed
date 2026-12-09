@@ -97,22 +97,39 @@ class Rex_Product_Feed_Actions {
 		}
 
 		$feed_data = function_exists( 'rex_feed_get_sanitized_get_post' ) ? rex_feed_get_sanitized_get_post() : array();
-		$feed_data = !empty( $feed_data[ 'post' ] ) ? $feed_data[ 'post' ] : '';
+		$feed_data = !empty( $feed_data[ 'post' ] ) && is_array( $feed_data[ 'post' ] ) ? $feed_data[ 'post' ] : array();
 
-        if ( is_array( $feed_data ) ) {
-            $merchant = ! empty( $feed_data['rex_feed_merchant'] )
-                ? $feed_data['rex_feed_merchant']
-                : ( get_post_meta( $post_id, '_rex_feed_merchant', true ) ?: get_post_meta( $post_id, 'rex_feed_merchant', true ) );
+		$this->persist_feed_config( (int) $post_id, $feed_data );
+	}
 
-            if ( in_array( $merchant, array( 'ebay_seller', 'ebay_seller_tickets' ), true ) ) {
-                $feed_data['rex_feed_feed_format'] = 'csv';
-            }
-        }
+	/**
+	 * Persist classic-editor feed configuration, filters, rules, taxonomy terms, and settings.
+	 *
+	 * Shared between WordPress draft saves (`save_draft_feed_meta()`) and the pre-generation
+	 * `rexfeed-save-feed-config` AJAX endpoint so both drafts and published feeds save
+	 * configuration before generation batch 1 runs.
+	 *
+	 * @since 7.16.4
+	 *
+	 * @param int   $post_id   Feed post ID.
+	 * @param array $feed_data Parsed feed form data.
+	 * @return void
+	 */
+	public function persist_feed_config( int $post_id, array $feed_data ): void {
+		$merchant = ! empty( $feed_data['rex_feed_merchant'] )
+			? $feed_data['rex_feed_merchant']
+			: ( get_post_meta( $post_id, '_rex_feed_merchant', true ) ?: get_post_meta( $post_id, 'rex_feed_merchant', true ) );
+
+		if ( in_array( $merchant, array( 'ebay_seller', 'ebay_seller_tickets' ), true ) ) {
+			$feed_data['rex_feed_feed_format'] = 'csv';
+		}
 
 		$meta_keys       = [
 			'rex_feed_products',
 			'rex_feed_aelia_currency',
 			'rex_feed_wcml_currency',
+			'rex_feed_wmc_currency',
+			'rex_feed_woocs_currency',
 			'rex_feed_google_destination',
 			'rex_feed_google_target_country',
 			'rex_feed_google_target_language',
@@ -129,8 +146,6 @@ class Rex_Product_Feed_Actions {
 			'rex_feed_separator',
 			'rex_feed_feed_country',
 			'rex_feed_custom_wrapper',
-			'rex_feed_feed_country',
-			'rex_feed_custom_wrapper',
 			'rex_feed_custom_items_wrapper',
 			'rex_feed_custom_wrapper_el',
 			'rex_feed_custom_xml_header',
@@ -138,13 +153,15 @@ class Rex_Product_Feed_Actions {
 			'rex_feed_update_on_product_change',
 			'rex_feed_cats_check_all_btn',
 			'rex_feed_tags_check_all_btn',
-            'rex_feed_brands_check_all_btn',
+			'rex_feed_brands_check_all_btn',
 			'rex_feed_yandex_company_name',
 			'rex_feed_yandex_old_price',
 			'rex_feed_hotline_firm_id',
 			'rex_feed_hotline_firm_name',
 			'rex_feed_hotline_exchange_rate',
-            'rex_feed_curcy_currency'
+			'rex_feed_curcy_currency',
+			'rex_feed_tax_id',
+			'rex_feed_translate_press_language',
 		];
 		$settings_toggle = [
 			'rex_feed_include_out_of_stock',
@@ -155,125 +172,204 @@ class Rex_Product_Feed_Actions {
 			'rex_feed_variation_product_name',
 			'rex_feed_parent_product',
 			'rex_feed_variations',
+			'rex_feed_default_variation',
+			'rex_feed_highest_variation',
+			'rex_feed_cheapest_variation',
+			'rex_feed_first_variation',
+			'rex_feed_last_variation',
 			'rex_feed_skip_product',
 			'rex_feed_skip_row',
-			'rex_feed_analytics_params_options'
+			'rex_feed_analytics_params_options',
 		];
 
-		foreach( $meta_keys as $meta_key ) {
-			if( !empty( $feed_data[ $meta_key ] ) ) {
+		foreach ( $meta_keys as $meta_key ) {
+			if ( ! empty( $feed_data[ $meta_key ] ) ) {
 				update_post_meta( $post_id, "_{$meta_key}", $feed_data[ $meta_key ] );
-			}
-			else {
+			} else {
 				delete_post_meta( $post_id, "_{$meta_key}" );
 			}
 		}
 
-		foreach( $settings_toggle as $toggle_key ) {
-			if( !empty( $feed_data[ $toggle_key ] ) ) {
+		foreach ( $settings_toggle as $toggle_key ) {
+			if ( ! empty( $feed_data[ $toggle_key ] ) ) {
 				update_post_meta( $post_id, "_{$toggle_key}", $feed_data[ $toggle_key ] );
-			}
-			else {
+			} else {
 				update_post_meta( $post_id, "_{$toggle_key}", 'no' );
 			}
 		}
 
-			if ( isset( $feed_data[ 'rex_feed_schedule' ] ) ) {
-				update_post_meta( $post_id, '_rex_feed_schedule', $feed_data[ 'rex_feed_schedule' ] );
+		if ( 'google' === $merchant ) {
+			$gmc_api = ! empty( $feed_data['rex_feed_is_google_content_api'] ) ? $feed_data['rex_feed_is_google_content_api'] : 'no';
+			update_post_meta( $post_id, '_rex_feed_is_google_content_api', $gmc_api );
+		}
 
-				if ( isset( $feed_data[ 'rex_feed_custom_time' ] ) && 'custom' === $feed_data[ 'rex_feed_schedule' ] ) {
-					$normalized_custom_time = $this->normalize_custom_schedule_hour( $feed_data[ 'rex_feed_custom_time' ] );
-					if ( null !== $normalized_custom_time ) {
-						update_post_meta( $post_id, '_rex_feed_custom_time', $normalized_custom_time );
-					} else {
-						delete_post_meta( $post_id, '_rex_feed_custom_time' );
-					}
-				}
-				else {
+		if ( isset( $feed_data['rex_feed_schedule'] ) ) {
+			update_post_meta( $post_id, '_rex_feed_schedule', $feed_data['rex_feed_schedule'] );
+
+			if ( isset( $feed_data['rex_feed_custom_time'] ) && 'custom' === $feed_data['rex_feed_schedule'] ) {
+				$normalized_custom_time = $this->normalize_custom_schedule_hour( $feed_data['rex_feed_custom_time'] );
+				if ( null !== $normalized_custom_time ) {
+					update_post_meta( $post_id, '_rex_feed_custom_time', $normalized_custom_time );
+				} else {
 					delete_post_meta( $post_id, '_rex_feed_custom_time' );
+				}
+			} else {
+				delete_post_meta( $post_id, '_rex_feed_custom_time' );
 			}
 		}
 
 		if ( isset( $feed_data['fc'] ) && is_array( $feed_data['fc'] ) ) {
-			if ( 0 !== (int) array_key_first( $feed_data['fc'] ) ) {
-				array_shift( $feed_data['fc'] );
+			$fc_rows = $feed_data['fc'];
+			if ( ! empty( $fc_rows ) && 0 !== (int) array_key_first( $fc_rows ) ) {
+				array_shift( $fc_rows );
 			}
 			$sanitized_fc = function_exists( 'rex_feed_sanitize_row_keys' )
-				? rex_feed_sanitize_row_keys( $feed_data['fc'] )
-				: $feed_data['fc'];
+				? rex_feed_sanitize_row_keys( $fc_rows )
+				: $fc_rows;
 			update_post_meta( $post_id, '_rex_feed_feed_config', $sanitized_fc );
+
+			foreach ( $sanitized_fc as $item ) {
+				if ( isset( $item['attr'], $item['meta_key'] ) && 'google_product_category' === $item['attr'] && ! empty( $item['meta_key'] ) ) {
+					update_post_meta( $post_id, '_rex_feed_google_product_category', $item['meta_key'] );
+					break;
+				}
+			}
 		}
 
 		if ( isset( $feed_data['ff'] ) && is_array( $feed_data['ff'] ) ) {
-			if ( 0 !== (int) array_key_first( $feed_data['ff'] ) ) {
-				array_shift( $feed_data['ff'] );
+			$ff_rows = $feed_data['ff'];
+			if ( ! empty( $ff_rows ) ) {
+				reset( $ff_rows );
+				$first_key = key( $ff_rows );
+				if ( 0 !== (int) $first_key || ( is_array( $ff_rows[ $first_key ] ) && isset( $ff_rows[ $first_key ][0] ) && empty( $ff_rows[ $first_key ][0]['if'] ) ) ) {
+					unset( $ff_rows[ $first_key ] );
+				}
 			}
 			$sanitized_ff = function_exists( 'rex_feed_sanitize_row_keys' )
-				? rex_feed_sanitize_row_keys( $feed_data['ff'], true )
-				: $feed_data['ff'];
+				? rex_feed_sanitize_row_keys( $ff_rows, true )
+				: $ff_rows;
 			update_post_meta( $post_id, '_rex_feed_feed_config_filter', $sanitized_ff );
 		}
 
-		if ( isset( $feed_data[ 'rex_feed_custom_filter_option_btn' ] ) ) {
-			update_post_meta( $post_id, '_rex_feed_custom_filter_option', $feed_data[ 'rex_feed_custom_filter_option_btn' ] );
+		if ( isset( $feed_data['rex_feed_custom_filter_option_btn'] ) ) {
+			update_post_meta( $post_id, '_rex_feed_custom_filter_option', $feed_data['rex_feed_custom_filter_option_btn'] );
 		}
 
-		if ( isset( $feed_data[ 'rex_feed_cats' ] ) ) {
+		if ( isset( $feed_data['rex_feed_product_filter_ids'] ) ) {
+			update_post_meta( $post_id, '_rex_feed_product_filter_ids', $feed_data['rex_feed_product_filter_ids'] );
+		}
+
+		if ( isset( $feed_data['product_filter_condition'] ) ) {
+			update_post_meta( $post_id, '_rex_feed_product_condition', $feed_data['product_filter_condition'] );
+		}
+
+		if ( isset( $feed_data['rex_feed_feed_rules_button'] ) ) {
+			update_post_meta( $post_id, '_rex_feed_feed_rules_button', $feed_data['rex_feed_feed_rules_button'] );
+			if ( 'removed' === $feed_data['rex_feed_feed_rules_button'] ) {
+				update_post_meta( $post_id, '_rex_feed_feed_config_rules', array() );
+			}
+		}
+
+		if ( isset( $feed_data['fr'] ) && is_array( $feed_data['fr'] ) ) {
+			$fr_rows = $feed_data['fr'];
+			if ( ! empty( $fr_rows ) ) {
+				reset( $fr_rows );
+				unset( $fr_rows[ key( $fr_rows ) ] );
+			}
+			$valid_rules = array_values(
+				array_filter(
+					$fr_rows,
+					static function ( $rule ) {
+						if ( ! is_array( $rule ) ) {
+							return false;
+						}
+						$rule_if = ! empty( $rule['rules_if'] ) ? $rule['rules_if'] : ( $rule['cust_rules_if'] ?? '' );
+						return '' !== $rule_if
+							&& ! empty( $rule['rules_condition'] )
+							&& ! empty( $rule['rules_then'] );
+					}
+				)
+			);
+			update_post_meta( $post_id, '_rex_feed_feed_config_rules', $valid_rules );
+			if ( empty( $valid_rules ) ) {
+				update_post_meta( $post_id, '_rex_feed_feed_rules_button', 'removed' );
+			}
+		}
+
+		if ( isset( $feed_data['rex_feed_cats'] ) && is_array( $feed_data['rex_feed_cats'] ) ) {
 			$cats = array();
-			foreach ( $feed_data[ 'rex_feed_cats' ] as $cat ) {
+			foreach ( $feed_data['rex_feed_cats'] as $cat ) {
 				$term = is_numeric( $cat ) ? get_term_by( 'id', (int) $cat, 'product_cat' ) : get_term_by( 'slug', (string) $cat, 'product_cat' );
 				if ( $term && ! is_wp_error( $term ) ) {
 					$cats[] = $term->term_id;
 				}
 			}
 			wp_set_object_terms( $post_id, $cats, 'product_cat' );
-		}
-		else {
+		} else {
 			wp_set_object_terms( $post_id, array(), 'product_cat' );
 		}
-		if ( isset( $feed_data[ 'rex_feed_tags' ] ) ) {
+
+		if ( isset( $feed_data['rex_feed_tags'] ) && is_array( $feed_data['rex_feed_tags'] ) ) {
 			$tags = array();
-			foreach ( $feed_data[ 'rex_feed_tags' ] as $tag ) {
+			foreach ( $feed_data['rex_feed_tags'] as $tag ) {
 				$term = is_numeric( $tag ) ? get_term_by( 'id', (int) $tag, 'product_tag' ) : get_term_by( 'slug', (string) $tag, 'product_tag' );
 				if ( $term && ! is_wp_error( $term ) ) {
 					$tags[] = $term->term_id;
 				}
 			}
 			wp_set_object_terms( $post_id, $tags, 'product_tag' );
-		}
-		else {
+		} else {
 			wp_set_object_terms( $post_id, array(), 'product_tag' );
 		}
 
-        if ( isset( $feed_data[ 'rex_feed_brands' ] ) ) {
-            $brands = array();
-            foreach ( $feed_data[ 'rex_feed_brands' ] as $brand ) {
-                $term = is_numeric( $brand ) ? get_term_by( 'id', (int) $brand, 'product_brand' ) : get_term_by( 'slug', (string) $brand, 'product_brand' );
-                if ( $term && ! is_wp_error( $term ) ) {
-                    $brands[] = $term->term_id;
-                }
-            }
-            wp_set_object_terms( $post_id, $brands, 'product_brand' );
-        }
-        else {
-            wp_set_object_terms( $post_id, array(), 'product_brand' );
-        }
+		if ( isset( $feed_data['rex_feed_brands'] ) && is_array( $feed_data['rex_feed_brands'] ) ) {
+			$brands = array();
+			foreach ( $feed_data['rex_feed_brands'] as $brand ) {
+				$term = is_numeric( $brand ) ? get_term_by( 'id', (int) $brand, 'product_brand' ) : get_term_by( 'slug', (string) $brand, 'product_brand' );
+				if ( $term && ! is_wp_error( $term ) ) {
+					$brands[] = $term->term_id;
+				}
+			}
+			wp_set_object_terms( $post_id, $brands, 'product_brand' );
+		} else {
+			wp_set_object_terms( $post_id, array(), 'product_brand' );
+		}
 
-		if ( !isset( $feed_data[ 'rex_feed_update_on_product_change' ] ) ) {
+		if ( ! isset( $feed_data['rex_feed_update_on_product_change'] ) ) {
 			delete_post_meta( $post_id, '_rex_feed_update_on_product_change' );
 		}
-		if ( !isset( $feed_data[ 'rex_feed_cats_check_all_btn' ] ) ) {
+		if ( ! isset( $feed_data['rex_feed_cats_check_all_btn'] ) ) {
 			delete_post_meta( $post_id, '_rex_feed_cats_check_all_btn' );
 		}
-		if ( !isset( $feed_data[ 'rex_feed_tags_check_all_btn' ] ) ) {
+		if ( ! isset( $feed_data['rex_feed_tags_check_all_btn'] ) ) {
 			delete_post_meta( $post_id, '_rex_feed_tags_check_all_btn' );
 		}
-        if ( !isset( $feed_data[ 'rex_feed_brands_check_all_btn' ] ) ) {
-            delete_post_meta( $post_id, '_rex_feed_brands_check_all_btn' );
-        }
-
-			do_action( 'rex_feed_after_draft_feed_config_saved', $post_id, $feed_data );
+		if ( ! isset( $feed_data['rex_feed_brands_check_all_btn'] ) ) {
+			delete_post_meta( $post_id, '_rex_feed_brands_check_all_btn' );
 		}
+
+		/**
+		 * Fires after saving draft or pre-generation feed configuration.
+		 *
+		 * Pro listens on this hook to persist Pro-specific feed rule (`fr`) data.
+		 *
+		 * @since 7.3.0
+		 *
+		 * @param int   $post_id   Feed post ID.
+		 * @param array $feed_data Parsed feed configuration data.
+		 */
+		do_action( 'rex_feed_after_draft_feed_config_saved', $post_id, $feed_data );
+
+		/**
+		 * Fires after saving feed configuration meta.
+		 *
+		 * @since 7.3.1
+		 *
+		 * @param int   $post_id   Feed post ID.
+		 * @param array $feed_data Parsed feed configuration data.
+		 */
+		do_action( 'rex_feed_after_feed_config_saved', $post_id, $feed_data );
+	}
 
 		/**
 		 * Normalize custom schedule hours to the same 0-23 range used by the scheduler.
@@ -490,14 +586,22 @@ class Rex_Product_Feed_Actions {
 			wp_die( 'No post to duplicate has been supplied!' );
 		}
 
-		if ( !isset( $get_data[ 'duplicate_nonce' ] ) || !wp_verify_nonce( sanitize_text_field( $get_data[ 'duplicate_nonce' ] ), basename( __FILE__ ) ) ) {
+		if ( ! isset( $get_data['duplicate_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $get_data['duplicate_nonce'] ) ), basename( __FILE__ ) ) ) {
 			return;
 		}
 
-		$post_id         = ( isset( $get_data[ 'post' ] ) ? absint( $get_data[ 'post' ] ) : absint( $post_data[ 'post' ] ) );
+		if ( ! current_user_can( 'edit_posts' ) ) {
+			wp_die( esc_html__( 'You do not have permission to duplicate this feed.', 'rex-product-feed' ), '', array( 'response' => 403 ) );
+		}
+
+		$post_id         = ( isset( $get_data['post'] ) ? absint( $get_data['post'] ) : absint( $post_data['post'] ) );
 		$post            = get_post( $post_id );
 		$current_user    = wp_get_current_user();
 		$new_post_author = $current_user->ID;
+
+		if ( ! $post || 'product-feed' !== $post->post_type || ! current_user_can( 'edit_post', $post_id ) ) {
+			wp_die( esc_html__( 'Post creation failed, could not find original feed.', 'rex-product-feed' ), '', array( 'response' => 403 ) );
+		}
 
 		if ( $post ) {
 			if ( '' === $post->post_title ) {
@@ -573,19 +677,21 @@ class Rex_Product_Feed_Actions {
 			$post_meta_infos = $wpdb->get_results( $query ); //phpcs:ignore
 
 			if ( 0 !== count( $post_meta_infos ) ) {
-				$sql_query = "INSERT INTO $wpdb->postmeta (post_id, meta_key, meta_value) ";
+				$skip_keys     = self::get_duplicate_excluded_meta_keys();
+				$sql_query_sel = array();
 				foreach ( $post_meta_infos as $meta_info ) {
 					$meta_key = $meta_info->meta_key;
-					if ( '_wp_old_slug' === $meta_key ) {
+					if ( in_array( $meta_key, $skip_keys, true ) ) {
 						continue;
 					}
-					$meta_value      = ( $meta_info->meta_value );
-					$query           = "SELECT $new_post_id, %s, %s";
-					$query           = $wpdb->prepare( $query, $meta_key, $meta_value ); //phpcs:ignore
+					$meta_value      = $meta_info->meta_value;
+					$query           = $wpdb->prepare( 'SELECT %d, %s, %s', $new_post_id, $meta_key, $meta_value );
 					$sql_query_sel[] = $query;
 				}
-				$sql_query .= implode( ' UNION ALL ', $sql_query_sel );
-				$wpdb->query( $sql_query ); //phpcs:ignore
+				if ( ! empty( $sql_query_sel ) ) {
+					$sql_query = "INSERT INTO $wpdb->postmeta (post_id, meta_key, meta_value) " . implode( ' UNION ALL ', $sql_query_sel );
+					$wpdb->query( $sql_query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+				}
 			}
             $url = admin_url( 'post.php?action=edit&post=' . $new_post_id . '&pr_post=' . 	$post_id);
 			$url = filter_var( $url, FILTER_SANITIZE_URL );
@@ -596,6 +702,68 @@ class Rex_Product_Feed_Actions {
 		}
 	}
 
+
+	/**
+	 * Get post meta keys that must not be copied when duplicating a feed.
+	 *
+	 * Excludes generated file paths, temporary/preview paths, run-state, batch progress,
+	 * product totals, Google Merchant sync identifiers, validation results, product count
+	 * guard state, and WordPress editor/trash metadata so the duplicate starts clean and
+	 * never references the source feed's live files.
+	 *
+	 * @since 7.16.4
+	 *
+	 * @return string[] Meta keys to exclude during feed duplication.
+	 */
+	public static function get_duplicate_excluded_meta_keys(): array {
+		$run_meta   = class_exists( 'Rex_Feed_Product_Count_Guard' ) ? Rex_Feed_Product_Count_Guard::RUN_META : '_rex_feed_product_count_run';
+		$error_meta = class_exists( 'Rex_Feed_Product_Count_Guard' ) ? Rex_Feed_Product_Count_Guard::ERROR_META : '_rex_feed_error_state';
+
+		return array(
+			'_wp_old_slug',
+			'_edit_lock',
+			'_edit_last',
+			'_wp_trash_meta_status',
+			'_wp_trash_meta_time',
+			'_rex_feed_xml_file',
+			'rex_feed_xml_file',
+			'_rex_feed_temp_xml_file',
+			'rex_feed_temp_xml_file',
+			'_rex_feed_preview_file',
+			'rex_feed_preview_file',
+			'_rex_feed_status',
+			'rex_feed_status',
+			'_rex_feed_publish_btn',
+			'rex_feed_publish_btn',
+			'_rex_feed_product_ids',
+			'rex_feed_product_ids',
+			'_rex_feed_total_products',
+			'rex_feed_total_products',
+			'_rex_feed_total_products_for_all_feed',
+			'_rex_feed_current_batch',
+			'rex_feed_current_batch',
+			'_rex_feed_total_batches',
+			'rex_feed_total_batches',
+			'_wpfm_feed_total_batches',
+			'_generation_start_time',
+			'generation_start_time',
+			'_rex_feed_last_active_time',
+			'_rex_feed_last_error',
+			'_rex_mas_last_sync',
+			'_rex_feed_google_data_source_id',
+			'_rex_feed_google_data_feed_id',
+			'rex_feed_google_data_feed_id',
+			'_rex_feed_google_data_feed_file_name',
+			'rex_feed_google_data_feed_file_name',
+			'_rex_feed_validation_results',
+			'_rex_feed_validation_summary',
+			'_rex_feed_last_validated',
+			'_rex_feed_validation_error_product_ids',
+			'_rex_feed_validation_quick_fix_attempts',
+			$run_meta,
+			$error_meta,
+		);
+	}
 
 	/**
 	 * Duplicate post link for feed-item

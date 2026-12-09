@@ -27,9 +27,151 @@ class Rex_Product_CPT {
 	 */
 	public function register_cpt() {
 		$this->create_post_type();
+		$this->maybe_grant_capabilities();
 		$this->register_protected_legacy_meta();
 		add_filter( 'manage_product-feed_posts_columns', array( $this, 'product_feed_custom_columns' ) );
 		add_action( 'manage_product-feed_posts_custom_column', array( $this, 'fill_product_feed_columns' ), 10, 2 );
+	}
+
+	/**
+	 * Return the primitive capabilities for the product-feed custom post type.
+	 *
+	 * @since x.x.x
+	 *
+	 * @return string[] List of primitive capability names.
+	 */
+	public static function get_cpt_capabilities(): array {
+		return array(
+			'edit_product_feeds',
+			'edit_others_product_feeds',
+			'publish_product_feeds',
+			'read_private_product_feeds',
+			'delete_product_feeds',
+			'delete_private_product_feeds',
+			'delete_published_product_feeds',
+			'delete_others_product_feeds',
+			'edit_private_product_feeds',
+			'edit_published_product_feeds',
+		);
+	}
+
+	/**
+	 * Grant product-feed CPT capabilities to all roles holding manage_woocommerce.
+	 *
+	 * @since x.x.x
+	 *
+	 * @return bool True if at least one role holding manage_woocommerce was found, false otherwise.
+	 */
+	public static function grant_capabilities_to_roles(): bool {
+		if ( ! function_exists( 'wp_roles' ) ) {
+			return false;
+		}
+
+		$roles = wp_roles();
+		if ( ! $roles instanceof WP_Roles || empty( $roles->role_objects ) ) {
+			return false;
+		}
+
+		$capabilities = self::get_cpt_capabilities();
+		$found_role   = false;
+		$caps_added   = false;
+
+		foreach ( $roles->role_objects as $role ) {
+			if ( ! $role instanceof WP_Role || ! $role->has_cap( 'manage_woocommerce' ) ) {
+				continue;
+			}
+
+			$found_role = true;
+			foreach ( $capabilities as $cap ) {
+				if ( ! $role->has_cap( $cap ) ) {
+					$role->add_cap( $cap );
+					$caps_added = true;
+				}
+			}
+		}
+
+		if ( $caps_added && function_exists( 'wp_get_current_user' ) ) {
+			$current_user = wp_get_current_user();
+			if ( $current_user instanceof WP_User && $current_user->ID > 0 ) {
+				$current_user->get_role_caps();
+			}
+		}
+
+		return $found_role;
+	}
+
+	/**
+	 * Grant product-feed CPT capabilities once on plugin upgrade.
+	 *
+	 * Only persists the version marker after at least one role holding
+	 * manage_woocommerce is found, so sites where WooCommerce activates
+	 * after this plugin will still receive capabilities on a subsequent request.
+	 *
+	 * @since x.x.x
+	 *
+	 * @return void
+	 */
+	private function maybe_grant_capabilities(): void {
+		if ( '1' === get_option( 'rex_wpfm_cpt_caps_version', '' ) ) {
+			return;
+		}
+
+		if ( self::grant_capabilities_to_roles() ) {
+			update_option( 'rex_wpfm_cpt_caps_version', '1' );
+		}
+	}
+
+	/**
+	 * Resolve and validate the local preview feed file path inside uploads/rex-feed/.
+	 *
+	 * Enforces a strict format allow-list and canonical path confinement so preview
+	 * reads and cleanup can never escape the plugin's upload directory or follow
+	 * symlinks outside it.
+	 *
+	 * @since x.x.x
+	 *
+	 * @param int    $feed_id Product feed post ID.
+	 * @param string $format  Feed format stored in protected _rex_feed_feed_format meta.
+	 * @return string|null Canonical file path if valid and exists as a regular file, null otherwise.
+	 */
+	public static function resolve_preview_file_path( int $feed_id, string $format ): ?string {
+		if ( $feed_id <= 0 ) {
+			return null;
+		}
+
+		$normalized_format = strtolower( trim( $format ) );
+		if ( 'text' === $normalized_format ) {
+			$normalized_format = 'txt';
+		}
+
+		$allowed_formats = array( 'xml', 'rss', 'csv', 'txt', 'tsv', 'json' );
+		if ( ! in_array( $normalized_format, $allowed_formats, true ) ) {
+			return null;
+		}
+
+		$upload_dir = wp_upload_dir();
+		if ( empty( $upload_dir['basedir'] ) ) {
+			return null;
+		}
+
+		$base_dir = realpath( $upload_dir['basedir'] . '/rex-feed' );
+		if ( false === $base_dir ) {
+			return null;
+		}
+
+		$base_dir_prefix = rtrim( $base_dir, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
+		$candidate       = $base_dir_prefix . 'preview-feed-' . $feed_id . '.' . $normalized_format;
+		$resolved        = realpath( $candidate );
+
+		if ( false === $resolved || ! is_file( $resolved ) ) {
+			return null;
+		}
+
+		if ( 0 !== strpos( $resolved, $base_dir_prefix ) ) {
+			return null;
+		}
+
+		return $resolved;
 	}
 
 	/**
@@ -44,11 +186,14 @@ class Rex_Product_CPT {
 	 */
 	private function register_protected_legacy_meta(): void {
 		$legacy_meta_keys = array(
-			'rex_feed_temp_xml_file',
-			'rex_feed_status',
+			'rex_feed_temp_xml_file' => 'manage_options',
+			'rex_feed_status'        => 'manage_options',
+			'rex_feed_preview_file'  => 'manage_woocommerce',
+			'rex_feed_publish_btn'   => 'manage_woocommerce',
+			'rex_feed_feed_format'   => 'manage_woocommerce',
 		);
 
-		foreach ( $legacy_meta_keys as $meta_key ) {
+		foreach ( $legacy_meta_keys as $meta_key => $required_cap ) {
 			register_post_meta(
 				'product-feed',
 				$meta_key,
@@ -56,8 +201,8 @@ class Rex_Product_CPT {
 					'type'          => 'string',
 					'single'        => true,
 					'show_in_rest'  => false,
-					'auth_callback' => static function () {
-						return current_user_can( 'manage_options' );
+					'auth_callback' => static function () use ( $required_cap ) {
+						return current_user_can( $required_cap );
 					},
 				)
 			);
@@ -102,7 +247,8 @@ class Rex_Product_CPT {
 			'exclude_from_search' => false,
 			'publicly_queryable'  => false,
 			'public'              => true,
-			'capability_type'     => 'post'
+			'capability_type'     => array( 'product_feed', 'product_feeds' ),
+			'map_meta_cap'        => true,
 		];
 
 		register_post_type( 'product-feed', $args );
@@ -225,6 +371,9 @@ class Rex_Product_CPT {
 				$disabled    = 'draft' === $feed_status ? 'disabled="disabled" style="pointer-events: none;"' : '';
 				$url         = get_post_meta( $post_id, '_rex_feed_xml_file', true ) ?: get_post_meta( $post_id, 'rex_feed_xml_file', true );
 				$url         = esc_url( $url );
+				if ( empty( $url ) ) {
+					break;
+				}
                 $is_csv_feed = strpos( $url , '.csv' ) !== false;
                 $is_rex_google_content_api = get_post_meta( $post_id, '_rex_feed_is_google_content_api', true );
                 if('no' === $is_rex_google_content_api){

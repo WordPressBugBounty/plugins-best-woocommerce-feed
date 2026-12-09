@@ -33,7 +33,24 @@ class Rex_Product_Feed_Activator {
         self::update_wpfm_version();
         self::update_installed_time();
         self::schedule_cron_jobs();
+        self::grant_cpt_capabilities();
 	}
+
+    /**
+     * Grant product-feed CPT capabilities to roles holding manage_woocommerce.
+     *
+     * @since x.x.x
+     *
+     * @return void
+     */
+    public static function grant_cpt_capabilities(): void {
+        if ( ! class_exists( 'Rex_Product_CPT' ) ) {
+            require_once trailingslashit( WPFM_ADMIN_PATH ) . 'class-rex-product-feed-cpt.php';
+        }
+        if ( Rex_Product_CPT::grant_capabilities_to_roles() ) {
+            update_option( 'rex_wpfm_cpt_caps_version', '1' );
+        }
+    }
 
     /**
      * Schedule cron jobs

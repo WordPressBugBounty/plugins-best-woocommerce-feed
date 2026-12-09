@@ -525,7 +525,7 @@ class Rex_Product_Feed_Google extends Rex_Product_Feed_Abstract_Generator
 			if ( $this->is_google_content_api ) {
 				if ( $this->merchant_api_batch_mode ) {
 					// Merchant API v1 path: collect as plain array for HTTP multipart batch.
-					$this->merchant_api_products[] = $this->prepare_merchant_api_product( $attributes, $product_type );
+					$this->merchant_api_products[] = $this->prepare_merchant_api_product( $attributes, $product_type, $product_details );
 				} else {
 					$this->prepare_google_product($attributes, $product_type);
 				}
@@ -538,11 +538,14 @@ class Rex_Product_Feed_Google extends Rex_Product_Feed_Abstract_Generator
 	 *
 	 * Price fields are converted to `amountMicros` (price × 1,000,000 integer) + `currencyCode`.
 	 *
-	 * @param array  $attributes  Mapped feed attributes (key → value).
-	 * @param string $product_type
-	 * @return array
+	 * @since x.x.x
+	 *
+	 * @param array<string,mixed>                  $attributes      Mapped feed attributes (key → value).
+	 * @param string                               $product_type    WooCommerce product type (e.g. simple, variation).
+	 * @param array<int,array<string,string>>|null $product_details Pre-normalized product_detail entries, or null to normalize from $attributes.
+	 * @return array<string,mixed> Merchant API v1 ProductInput payload array.
 	 */
-	private function prepare_merchant_api_product( array $attributes, string $product_type = '' ): array {
+	private function prepare_merchant_api_product( array $attributes, string $product_type = '', ?array $product_details = null ): array {
 		$currency = $this->get_feed_currency();
 
 		// Simple 1-to-1 camelCase mappings for Merchant API productAttributes string fields.
@@ -577,7 +580,6 @@ class Rex_Product_Feed_Google extends Rex_Product_Feed_Abstract_Generator
 			'custom_label_4'            => 'customLabel4',
 			'adwords_redirect'          => 'adsRedirect',
 			'expiration_date'           => 'expirationDate',
-			'sale_price_effective_date' => 'salePriceEffectiveDate',
 			'shipping_label'            => 'shippingLabel',
 			'energy_efficiency_class'   => 'energyEfficiencyClass',
 		);
@@ -693,6 +695,14 @@ class Rex_Product_Feed_Google extends Rex_Product_Feed_Abstract_Generator
 			);
 		}
 
+		// Sale price effective date: ISO 8601 interval string → Merchant API v1 Interval object.
+		if ( ! empty( $attributes['sale_price_effective_date'] ) && is_string( $attributes['sale_price_effective_date'] ) ) {
+			$effective_date = $this->parse_sale_price_effective_date( $attributes['sale_price_effective_date'] );
+			if ( null !== $effective_date ) {
+				$attrs['salePriceEffectiveDate'] = $effective_date;
+			}
+		}
+
 		// Additional image links.
 		$additional_images = array();
 		for ( $i = 1; $i <= 10; $i++ ) {
@@ -713,6 +723,33 @@ class Rex_Product_Feed_Google extends Rex_Product_Feed_Abstract_Generator
 		}
 		if ( ! empty( $highlights ) ) {
 			$attrs['productHighlights'] = $highlights;
+		}
+
+		// Product details.
+		$normalized_details = null !== $product_details ? $product_details : $this->normalize_product_detail_entries( $attributes );
+		$details            = array();
+		foreach ( $normalized_details as $detail ) {
+			$attribute_name  = isset( $detail['attribute_name'] ) ? trim( (string) $detail['attribute_name'] ) : '';
+			$attribute_value = isset( $detail['attribute_value'] ) ? trim( (string) $detail['attribute_value'] ) : '';
+
+			if ( '' === $attribute_name || '' === $attribute_value ) {
+				continue;
+			}
+
+			$detail_entry = array(
+				'attributeName'  => $attribute_name,
+				'attributeValue' => $attribute_value,
+			);
+
+			$section_name = isset( $detail['section_name'] ) ? trim( (string) $detail['section_name'] ) : '';
+			if ( '' !== $section_name ) {
+				$detail_entry['sectionName'] = $section_name;
+			}
+
+			$details[] = $detail_entry;
+		}
+		if ( ! empty( $details ) ) {
+			$attrs['productDetails'] = $details;
 		}
 
 		// Shipping array.
@@ -780,6 +817,53 @@ class Rex_Product_Feed_Google extends Rex_Product_Feed_Abstract_Generator
 			'feedLabel'         => $this->google_api_target_country,
 			'contentLanguage'   => $this->google_api_target_language,
 			'productAttributes' => $attrs,
+		);
+	}
+
+	/**
+	 * Parse a sale_price_effective_date interval string into a Merchant API v1 Interval array.
+	 *
+	 * Accepts `<start>/<end>` intervals such as WooCommerce `gmdate('c')` output, ISO 8601
+	 * timestamps (UTC or with timezone offset), or `YYYY-MM-DD/YYYY-MM-DD` date strings, and
+	 * normalizes both bounds to RFC 3339 UTC strings (`startTime`, `endTime`).
+	 *
+	 * @since x.x.x
+	 *
+	 * @param string $raw Raw sale_price_effective_date interval string.
+	 * @return array<string,string>|null Associative array with `startTime` and `endTime`, or null if invalid.
+	 */
+	private function parse_sale_price_effective_date( string $raw ): ?array {
+		$raw = trim( $raw );
+		if ( '' === $raw ) {
+			return null;
+		}
+
+		$parts = explode( '/', $raw );
+		if ( 2 !== count( $parts ) ) {
+			return null;
+		}
+
+		$start_raw = trim( $parts[0] );
+		$end_raw   = trim( $parts[1] );
+		if ( '' === $start_raw || '' === $end_raw ) {
+			return null;
+		}
+
+		try {
+			$utc   = new DateTimeZone( 'UTC' );
+			$start = new DateTimeImmutable( $start_raw, $utc );
+			$end   = new DateTimeImmutable( $end_raw, $utc );
+		} catch ( Exception $e ) {
+			return null;
+		}
+
+		if ( $end < $start ) {
+			return null;
+		}
+
+		return array(
+			'startTime' => $start->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
+			'endTime'   => $end->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
 		);
 	}
 

@@ -1438,6 +1438,144 @@
     }
 
     /**
+     * Insert a form field value into a nested object/array structure using PHP-style bracket paths.
+     *
+     * @since 7.16.4
+     *
+     * @param {Object} root  Target root object for the top-level prefix (fc, ff, or fr).
+     * @param {string} path  Bracket-delimited key path after the root prefix (e.g. "[0][escape][]").
+     * @param {string} value Form field value.
+     */
+    function rex_feed_assign_bracket_path(root, path, value) {
+        var segments = [];
+        var regex = /\[([^\]]*)\]/g;
+        var match;
+        while ((match = regex.exec(path)) !== null) {
+            segments.push(match[1]);
+        }
+        if (!segments.length) {
+            return;
+        }
+
+        var cursor = root;
+        for (var i = 0; i < segments.length; i++) {
+            var seg = segments[i];
+            var isLast = i === segments.length - 1;
+            var nextSeg = isLast ? null : segments[i + 1];
+
+            if (isLast) {
+                if ("" === seg) {
+                    if (Array.isArray(cursor)) {
+                        cursor.push(value);
+                    }
+                } else {
+                    cursor[seg] = value;
+                }
+            } else {
+                if ("" === nextSeg) {
+                    if (!Array.isArray(cursor[seg])) {
+                        cursor[seg] = [];
+                    }
+                } else if (typeof cursor[seg] !== "object" || cursor[seg] === null || Array.isArray(cursor[seg])) {
+                    cursor[seg] = {};
+                }
+                cursor = cursor[seg];
+            }
+        }
+    }
+
+    /**
+     * Serialize the classic feed editor form into a max_input_vars-safe AJAX payload.
+     *
+     * Extracts fc[...], ff[...], and fr[...] fields into JSON strings so large attribute
+     * mappings, custom filters, and feed rules bypass PHP's max_input_vars limit, while
+     * keeping scalar form fields in feed_config along with their pair count.
+     *
+     * @since 7.16.4
+     *
+     * @return {{feed_config: string, feed_config_var_count: number, fc_json: string, ff_json: string, fr_json: string}}
+     */
+    function rex_feed_serialize_form_payload() {
+        var fields = $("form").serializeArray();
+        var scalarFields = [];
+        var fcObj = {};
+        var ffObj = {};
+        var frObj = {};
+
+        for (var i = 0; i < fields.length; i++) {
+            var name = fields[i].name || "";
+            var val = fields[i].value;
+
+            if (name.indexOf("fc[") === 0) {
+                rex_feed_assign_bracket_path(fcObj, name.slice(2), val);
+            } else if (name.indexOf("ff[") === 0) {
+                rex_feed_assign_bracket_path(ffObj, name.slice(2), val);
+            } else if (name.indexOf("fr[") === 0) {
+                rex_feed_assign_bracket_path(frObj, name.slice(2), val);
+            } else {
+                scalarFields.push(fields[i]);
+            }
+        }
+
+        var scalarQuery = $.param(scalarFields);
+        var scalarCount = scalarFields.length;
+
+        // Explicitly check and append variation settings if they are checked.
+        var variationSettings = [
+            "rex_feed_variations",
+            "rex_feed_default_variation",
+            "rex_feed_cheapest_variation",
+            "rex_feed_highest_variation",
+            "rex_feed_first_variation",
+            "rex_feed_last_variation"
+        ];
+
+        variationSettings.forEach(function (setting) {
+            if ($("#" + setting).is(":checked") && scalarQuery.indexOf(setting + "=yes") === -1) {
+                scalarQuery += (scalarQuery ? "&" : "") + setting + "=yes";
+                scalarCount++;
+            }
+        });
+
+        var result = {
+            feed_config: scalarQuery,
+            feed_config_var_count: scalarCount,
+        };
+
+        if (Object.keys(fcObj).length > 0) {
+            result.fc_json = JSON.stringify(fcObj);
+        }
+        if (Object.keys(ffObj).length > 0) {
+            result.ff_json = JSON.stringify(ffObj);
+        }
+        if (Object.keys(frObj).length > 0) {
+            result.fr_json = JSON.stringify(frObj);
+        }
+
+        return result;
+    }
+
+    /**
+     * Display a feed save or generation error in the progress bar UI and reset controls.
+     *
+     * @since 7.16.4
+     *
+     * @param {string} message Human-readable error message.
+     */
+    function rex_feed_show_generation_error(message) {
+        var errorText = message || "Feed generation failed. Please try again.";
+        clear_product_limit_notice($("#post_ID").val() || rex_wpfm_ajax.feed_id);
+        $(".post-type-product-feed #rex_feed_progress_bar").fadeIn();
+        $(".rex-feed-progressbar, .progress-msg").fadeIn();
+        $(".progressbar-bar").css("background", "#ff0000");
+        $(".progressbar-bar").css("border-color", "#ff0000");
+        $(".progress-msg span").css("color", "#ff0000");
+        $(".progress-msg i").css("color", "#ff0000");
+        $(".progress-msg span").text(errorText);
+        rex_feed_feed_generation_error_helper();
+    }
+
+    /**
      * Start the feed processing
      * @param event
      */
@@ -1488,12 +1626,24 @@
             submit_button = "rex-bottom-preview-btn";
         }
 
+        var serializedForm = rex_feed_serialize_form_payload();
         let $payload = {
             feed_id: $("#post_ID").val() || rex_wpfm_ajax.feed_id,
-            feed_config: $("form").serialize(),
+            feed_config: serializedForm.feed_config,
+            feed_config_var_count: serializedForm.feed_config_var_count,
             button_id: submit_button,
             feed_title: feed_title,
         };
+
+        if (serializedForm.fc_json) {
+            $payload.fc_json = serializedForm.fc_json;
+        }
+        if (serializedForm.ff_json) {
+            $payload.ff_json = serializedForm.ff_json;
+        }
+        if (serializedForm.fr_json) {
+            $payload.fr_json = serializedForm.fr_json;
+        }
 
         if (activeSec > 0) {
             $payload.active_duration_seconds = activeSec;
@@ -1501,54 +1651,77 @@
             $payload.was_tab_abandoned = isAbandoned;
         }
 
-        wpAjaxHelperRequest( 'rexfeed-get-total-products', $payload )
-            .done( function ( response ) {
-                if ( 'duplicate' === response.feed_title ) {
-                    $( '.post-type-product-feed input#title' ).css( 'border', '1px solid red' );
-                    alert( 'Please set an unique feed title!' );
-                }
-                else {
-                    productLimitNoticeData = !is_preview && response.product_limit
-                        ? response.product_limit
-                        : null;
-                    if (!productLimitNoticeData && !is_preview) {
-                        clear_product_limit_notice($("#post_ID").val() || rex_wpfm_ajax.feed_id);
+        function request_total_products() {
+            wpAjaxHelperRequest( 'rexfeed-get-total-products', $payload )
+                .done( function ( response ) {
+                    if ( 'duplicate' === response.feed_title ) {
+                        $( '.post-type-product-feed input#title' ).css( 'border', '1px solid red' );
+                        alert( 'Please set an unique feed title!' );
                     }
+                    else {
+                        productLimitNoticeData = !is_preview && response.product_limit
+                            ? response.product_limit
+                            : null;
+                        if (!productLimitNoticeData && !is_preview) {
+                            clear_product_limit_notice($("#post_ID").val() || rex_wpfm_ajax.feed_id);
+                        }
 
-                    $( '#publishing-action span.spinner' ).addClass( 'is-active' );
-                    $( '.post-type-product-feed input#publish' ).addClass( 'disabled' );
-                    $(".rex-feed-publish-btn span.spinner").addClass("is-active");
+                        $( '#publishing-action span.spinner' ).addClass( 'is-active' );
+                        $( '.post-type-product-feed input#publish' ).addClass( 'disabled' );
+                        $(".rex-feed-publish-btn span.spinner").addClass("is-active");
 
-                    $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css("cursor", "not-allowed");
-                    $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css("background-color", "#f6f7f7");
-                    $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css("border", "1px solid #e9e9ea");
-                    $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css("color", "#a7aaad");
+                        $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css("cursor", "not-allowed");
+                        $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css("background-color", "#f6f7f7");
+                        $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css("border", "1px solid #e9e9ea");
+                        $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css("color", "#a7aaad");
 
-                    $(".post-type-product-feed #rex_feed_progress_bar").fadeIn();
-                    $(".rex-feed-progressbar, .progress-msg").fadeIn();
-                    $(".progress-msg span").html("Calculating products.....");
+                        $(".post-type-product-feed #rex_feed_progress_bar").fadeIn();
+                        $(".rex-feed-progressbar, .progress-msg").fadeIn();
+                        $(".progress-msg span").html("Calculating products.....");
 
-                    $(".post-type-product-feed input#title").css("border", "unset");
+                        $(".post-type-product-feed input#title").css("border", "unset");
 
-                    let per_batch = 0;
-                    if (is_preview) {
-                        per_batch = 10;
-                        generate_feed(response.products, 0, 1, per_batch, 1);
+                        let per_batch = 0;
+                        if (is_preview) {
+                            per_batch = 10;
+                            generate_feed(response.products, 0, 1, per_batch, 1, 0);
+                        } else {
+                            per_batch = response.per_batch ? parseInt(response.per_batch) : 200;
+                            // Configuration was already saved by rexfeed-save-feed-config.
+                            // Run batch 1 synchronously; remaining batches dispatch to AS.
+                            generate_feed(response.products, 0, 1, per_batch, response.total_batch, 0);
+                        }
+                    }
+                })
+                .fail(function (response) {
+                    rex_feed_show_generation_error(response && response.statusText ? response.statusText : "Failed to calculate eligible products.");
+                    console.log("Uh, oh!");
+                });
+        }
+
+        if (is_preview) {
+            request_total_products();
+        } else {
+            wpAjaxHelperRequest('rexfeed-save-feed-config', $payload)
+                .done(function (saveResponse) {
+                    if (saveResponse && saveResponse.saved === true) {
+                        request_total_products();
                     } else {
-                        per_batch = response.per_batch ? parseInt(response.per_batch) : 200;
-                        // Run batch 1 synchronously — this saves all feed meta (merchant,
-                        // feed_config, etc.) via save_feed_meta() inside make_feed().
-                        // After batch 1 succeeds, remaining batches dispatch to AS.
-                        generate_feed(response.products, 0, 1, per_batch, response.total_batch);
+                        var errMsg = (saveResponse && saveResponse.error_msg)
+                            ? saveResponse.error_msg
+                            : "Could not save feed configuration. Please try again.";
+                        rex_feed_show_generation_error(errMsg);
+                        alert(errMsg);
                     }
-                }
-            })
-            .fail(function (response) {
-                $("#publishing-action span.spinner").removeClass("is-active");
-                $("#publish").removeClass("disabled");
-                $(".rex-feed-publish-btn span.spinner").removeClass("is-active");
-                console.log("Uh, oh!");
-            });
+                })
+                .fail(function (xhr) {
+                    var errMsg = (xhr && xhr.statusText)
+                        ? "Failed to save feed configuration: " + xhr.statusText
+                        : "Failed to save feed configuration. Please try again.";
+                    rex_feed_show_generation_error(errMsg);
+                    alert(errMsg);
+                });
+        }
     }
 
     // Validation Fix modal uses same generation pipeline as publish button.
@@ -1903,9 +2076,12 @@
      * @param per_batch
      * @param total_batch
      */
-    function generate_feed(product, offset, batch, per_batch, total_batch) {
+    function generate_feed(product, offset, batch, per_batch, total_batch, retryCount) {
         per_batch = typeof per_batch !== "undefined" ? per_batch : 50;
+        retryCount = typeof retryCount !== "undefined" ? retryCount : 0;
+        var MAX_BATCH_RETRIES = 3;
         $("#rex-feed-progress").show();
+        var serializedForm = rex_feed_serialize_form_payload();
         let $payload = {
             merchant: $("#rex_feed_merchant").find(":selected").val(),
             feed_format: $("#rex_feed_feed_format").find(":selected").val(),
@@ -1930,24 +2106,19 @@
                 data: $("#rex_feed_product_filter_ids").val(),
             },
 
-            feed_config: $("form").serialize(),
+            feed_config: serializedForm.feed_config,
+            feed_config_var_count: serializedForm.feed_config_var_count,
         };
 
-        // Explicitly check and append variation settings if they are checked
-        const variationSettings = [
-            'rex_feed_variations',
-            'rex_feed_default_variation',
-            'rex_feed_cheapest_variation',
-            'rex_feed_highest_variation',
-            'rex_feed_first_variation',
-            'rex_feed_last_variation'
-        ];
-
-        variationSettings.forEach(function(setting) {
-            if ($('#' + setting).is(':checked') && $payload.feed_config.indexOf(setting + '=yes') === -1) {
-                $payload.feed_config += '&' + setting + '=yes';
-            }
-        });
+        if (serializedForm.fc_json) {
+            $payload.fc_json = serializedForm.fc_json;
+        }
+        if (serializedForm.ff_json) {
+            $payload.ff_json = serializedForm.ff_json;
+        }
+        if (serializedForm.fr_json) {
+            $payload.fr_json = serializedForm.fr_json;
+        }
 
         var batches = total_batch;
         console.log("Total Batch: " + batches);
@@ -1955,10 +2126,12 @@
         console.log("Processing Batch Number: " + batch);
         console.log("Offset Number: " + offset);
 
-        var progressbar = 100 / batches;
-        progressWidth = progressWidth + progressbar;
-        if (progressWidth > 100) {
-            progressWidth = 100;
+        if (retryCount === 0) {
+            var progressbar = 100 / batches;
+            progressWidth = progressWidth + progressbar;
+            if (progressWidth > 100) {
+                progressWidth = 100;
+            }
         }
 
         if (progressWidth >= 100) {
@@ -1973,8 +2146,16 @@
                 if (productLimitNoticeData) {
                     store_product_limit_notice(false);
                 }
-                if (response == "false" || response == "") {
-                    generate_feed(product, offset, batch, per_batch, total_batch);
+                if (response == "false" || response == "" || response === null || typeof response === "undefined") {
+                    if (retryCount < MAX_BATCH_RETRIES) {
+                        generate_feed(product, offset, batch, per_batch, total_batch, retryCount + 1);
+                    } else {
+                        rex_feed_show_generation_error("Feed generation failed after multiple retries. Your configuration has been saved — please try again.");
+                    }
+                } else if (response && response.msg == "error") {
+                    var errText = response.error_msg || "Feed generation failed. Please try again.";
+                    rex_feed_show_generation_error(errText);
+                    return false;
                 } else if (response.msg == "finish") {
                     if ( response?.error_msg ) {
                         alert( response?.error_msg );
@@ -2201,6 +2382,13 @@
         is_feed_submitting = false;
         $("#publishing-action span.spinner").removeClass("is-active");
         $("#publish").removeClass("disabled");
+        $(".rex-feed-publish-btn span.spinner").removeClass("is-active");
+        $("#rex-bottom-publish-btn, #rex-bottom-preview-btn").css({
+            cursor: "",
+            "background-color": "",
+            border: "",
+            color: ""
+        });
         $("#wpfm-feed-clock").stopwatch().stopwatch("stop");
         $("#rex-feed-progress").hide();
     }

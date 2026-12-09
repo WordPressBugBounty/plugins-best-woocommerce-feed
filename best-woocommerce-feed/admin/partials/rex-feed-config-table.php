@@ -1,37 +1,46 @@
 <?php
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Includes feed preview-popup markup
  * if preview button is triggered
  */
 $get = rex_feed_get_sanitized_get_post();
-if ( isset( $get[ 'get' ][ 'post' ] ) ) {
-    $feed_id = $get[ 'get' ][ 'post' ];
-    $publish_btn_id = get_post_meta( $feed_id, '_rex_feed_publish_btn', true )
-        ?: get_post_meta( $feed_id, 'rex_feed_publish_btn', true );
-    if ( 'rex-bottom-preview-btn' === $publish_btn_id ) {
-        $path    = wp_upload_dir();
-        $path    = $path[ 'basedir' ] . '/rex-feed';
-        $format = get_post_meta( $feed_id, '_rex_feed_feed_format', true );
-        $format = $format ?: get_post_meta( $feed_id, 'rex_feed_feed_format', true );
-        $feed_url = get_post_meta( $feed_id, '_rex_feed_preview_file', true );
-        $feed_url = $feed_url ?: get_post_meta( $feed_id, 'rex_feed_preview_file', true );
+if ( isset( $get['get']['post'] ) ) {
+	$feed_id = absint( $get['get']['post'] );
+	if ( $feed_id > 0 && 'product-feed' === get_post_type( $feed_id ) && current_user_can( 'edit_post', $feed_id ) ) {
+		$publish_btn_id = get_post_meta( $feed_id, '_rex_feed_publish_btn', true );
+		if ( 'rex-bottom-preview-btn' === $publish_btn_id ) {
+			$format       = (string) get_post_meta( $feed_id, '_rex_feed_feed_format', true );
+			$preview_file = Rex_Product_CPT::resolve_preview_file_path( $feed_id, $format );
 
-        $request  = wp_remote_get( esc_url( $feed_url ), array( 'sslverify' => FALSE ) );
-        if( is_wp_error( $request ) ) {
-            return 'false';
-        }
-        $feed_string = wp_remote_retrieve_body( $request );
-        if ( 'xml' === $format ) {
-            $feed = new DOMDocument;
-            $feed->preserveWhiteSpace = FALSE;
-            $feed->loadXML( $feed_string );
-            $feed->formatOutput = TRUE;
-            $feed_string = $feed->saveXML();
-        }
-        $format = 'text' === $format ? 'txt' : $format;
-        unlink( trailingslashit( $path ) . "preview-feed-{$feed_id}.{$format}" );
-        include_once plugin_dir_path(__FILE__) . 'rex-product-feed-xml-preview-popup.php';
-    }
+			if ( null !== $preview_file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading validated local preview file inside uploads/rex-feed/.
+				$feed_string = file_get_contents( $preview_file );
+				if ( false !== $feed_string ) {
+					$normalized_format = strtolower( trim( $format ) );
+					if ( 'xml' === $normalized_format || 'rss' === $normalized_format ) {
+						$previous_libxml_state    = libxml_use_internal_errors( true );
+						$feed                     = new DOMDocument();
+						$feed->preserveWhiteSpace = false;
+						if ( $feed->loadXML( $feed_string ) ) {
+							$feed->formatOutput = true;
+							$formatted_xml      = $feed->saveXML();
+							if ( false !== $formatted_xml ) {
+								$feed_string = $formatted_xml;
+							}
+						}
+						libxml_clear_errors();
+						libxml_use_internal_errors( $previous_libxml_state );
+					}
+
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Deleting validated local preview file inside uploads/rex-feed/.
+					unlink( $preview_file );
+					include_once plugin_dir_path( __FILE__ ) . 'rex-product-feed-xml-preview-popup.php';
+				}
+			}
+		}
+	}
 }
 
 

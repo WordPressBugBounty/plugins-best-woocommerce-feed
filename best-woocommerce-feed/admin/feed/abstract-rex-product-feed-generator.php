@@ -889,15 +889,54 @@ abstract class Rex_Product_Feed_Abstract_Generator
     }
 
     /**
+     * Parse feed configuration input string (with optional JSON-encoded fc/ff/fr in $this->config).
+     *
+     * @since 7.16.4
+     *
+     * @param string|array $info Raw serialized feed config string or already-parsed array.
+     * @return array Parsed feed configuration array.
+     * @throws Exception If payload is truncated or contains invalid JSON.
+     */
+    protected function parse_feed_config_input( $info ): array {
+        if ( is_array( $info ) ) {
+            return $info;
+        }
+
+        $payload                = is_array( $this->config ) ? $this->config : array();
+        $payload['feed_config'] = is_string( $info ) ? $info : '';
+
+        $parsed = Rex_Product_Feed_Data_Handle::parse_feed_config_payload( $payload );
+        if ( is_wp_error( $parsed ) ) {
+            if ( function_exists( 'wc_get_logger' ) ) {
+                wc_get_logger()->error(
+                    sprintf( 'Feed #%d config parse error: %s', (int) $this->id, $parsed->get_error_message() ),
+                    array( 'source' => 'WPFM' )
+                );
+            }
+            throw new Exception( $parsed->get_error_message() );
+        }
+
+        return $parsed;
+    }
+
+    /**
      * Set up the rules
-     * @param $info
+     *
+     * @param string|array $info Serialized feed config string or parsed array.
+     * @throws Exception If required product scope is missing or payload parsing fails.
      */
     protected function setup_feed_configs( $info )
     {
-        $feed_rules = array();
-        wp_parse_str( $info, $feed_rules );
-        if (!isset($feed_rules[ 'rex_feed_products' ])) {
-            return;
+        $feed_rules = $this->parse_feed_config_input( $info );
+        if ( ! isset( $feed_rules['rex_feed_products'] ) ) {
+            $error_message = __( 'Feed configuration is incomplete (missing product scope). Please save and try again.', 'rex-product-feed' );
+            if ( function_exists( 'wc_get_logger' ) ) {
+                wc_get_logger()->error(
+                    sprintf( 'Feed #%d batch %d aborted: missing rex_feed_products in feed_config.', (int) $this->id, (int) $this->batch ),
+                    array( 'source' => 'WPFM' )
+                );
+            }
+            throw new Exception( $error_message );
         }
 
         $this->product_scope = $feed_rules[ 'rex_feed_products' ];
@@ -986,7 +1025,7 @@ abstract class Rex_Product_Feed_Abstract_Generator
      */
     protected function setup_feed_filter_rules( $info )
     {
-        wp_parse_str( $info, $feed_rules_filters );
+        $feed_rules_filters = $this->parse_feed_config_input( $info );
 
         if ( $this->custom_filter_option ) {
             $this->feed_filters = !empty( $feed_rules_filters[ 'ff' ] ) ? $feed_rules_filters[ 'ff' ] : array();
@@ -1041,9 +1080,8 @@ abstract class Rex_Product_Feed_Abstract_Generator
      */
     protected function setup_feed_meta( $config )
     {
-        $feed_configs = [];
         $wc_currency  = get_woocommerce_currency();
-        wp_parse_str( $config, $feed_configs );
+        $feed_configs = $this->parse_feed_config_input( $config );
 	    $include_variable_product    = isset( $feed_configs[ 'rex_feed_variable_product' ] ) ? esc_attr( $feed_configs[ 'rex_feed_variable_product' ] ) : '';
 	    $include_variations          = isset( $feed_configs[ 'rex_feed_variations' ] ) ? esc_attr( $feed_configs[ 'rex_feed_variations' ] ) : '';
 		$include_default_variation   = isset( $feed_configs[ 'rex_feed_default_variation' ] ) ? esc_attr( $feed_configs[ 'rex_feed_default_variation' ] ) : '';
@@ -1116,8 +1154,7 @@ abstract class Rex_Product_Feed_Abstract_Generator
             Rex_Product_Feed_Controller::update_feed_status( $this->id, 'processing', false );
         }
 
-        $feed_configs = array();
-        wp_parse_str( $config, $feed_configs );
+        $feed_configs = $this->parse_feed_config_input( $config );
 
         // Attribute Configs section STARTS.
         $config_keys = [
@@ -1459,7 +1496,7 @@ abstract class Rex_Product_Feed_Abstract_Generator
      */
     protected function save_feed( $format )
     {
-        $publish_btn = get_post_meta( $this->id, '_rex_feed_publish_btn', true ) ?: get_post_meta( $this->id, 'rex_feed_publish_btn', true );
+        $publish_btn = get_post_meta( $this->id, '_rex_feed_publish_btn', true );
 
         if( 'rex-bottom-preview-btn' === $publish_btn ) {
             $feed_file_name = "preview-feed-{$this->id}";
@@ -2242,18 +2279,31 @@ abstract class Rex_Product_Feed_Abstract_Generator
     }
 
     /**
-     * Delete previous feed file incase of new feed title/format
+     * Delete the previous feed file owned by this feed when its filename or format changes.
      *
-     * @param $new_name
-     * @param $prev_name
-     * @param $path
-     * @return void
+     * Only unlinks files whose basename starts with `feed-{$this->id}.` so a duplicated
+     * or stale meta reference can never delete another feed's file.
+     *
      * @since 7.2.12
+     * @since 7.16.4 Enforced per-feed filename ownership (`feed-{id}.`) before unlinking.
+     *
+     * @param string $new_name  Newly generated feed filename.
+     * @param string $prev_name Previously stored feed filename.
+     * @param string $path      Feed uploads directory path.
+     * @return void
      */
     private function delete_prev_feed_file( $new_name, $prev_name, $path ) {
-        if( $prev_name && is_string( $prev_name ) && $prev_name !== $new_name ) {
+        $feed_id = absint( $this->id );
+        if (
+            $feed_id > 0
+            && $prev_name
+            && is_string( $prev_name )
+            && $prev_name !== $new_name
+            && wp_basename( $prev_name ) === $prev_name
+            && 0 === strpos( $prev_name, "feed-{$feed_id}." )
+        ) {
             $file_name = trailingslashit( $path ) . $prev_name;
-            if( file_exists( $file_name ) ) {
+            if ( file_exists( $file_name ) ) {
                 unlink( $file_name );
             }
         }

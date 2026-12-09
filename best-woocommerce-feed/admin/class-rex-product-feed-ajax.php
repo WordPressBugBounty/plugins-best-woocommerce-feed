@@ -60,6 +60,10 @@ class Rex_Product_Feed_Ajax {
             'user_can'  => 'manage_options',
         );
 
+        wp_ajax_helper()->handle( 'rexfeed-save-feed-config' )
+                        ->with_callback( array( 'Rex_Product_Feed_Ajax', 'save_feed_config' ) )
+                        ->with_validation( $validations );
+
         wp_ajax_helper()->handle( 'rexfeed-get-total-products' )
                         ->with_callback( array( 'Rex_Product_Feed_Ajax', 'get_product_number' ) )
                         ->with_validation( $validations );
@@ -270,6 +274,68 @@ class Rex_Product_Feed_Ajax {
 
 
     /**
+     * Save feed configuration before feed generation starts.
+     *
+     * Persists mappings, custom filters, feed rules, taxonomy terms, and settings
+     * for both drafts and published feeds prior to product counting and batch 1.
+     *
+     * @since 7.16.4
+     *
+     * @param array $payload AJAX request payload.
+     * @return array<string,mixed> Save status response.
+     */
+    public static function save_feed_config( $payload ): array {
+        if ( ! is_array( $payload ) ) {
+            return array(
+                'saved'     => false,
+                'msg'       => 'error',
+                'error_msg' => __( 'Invalid feed configuration request.', 'rex-product-feed' ),
+            );
+        }
+
+        $feed_id = isset( $payload['feed_id'] ) ? absint( $payload['feed_id'] ) : 0;
+        if ( ! $feed_id || 'product-feed' !== get_post_type( $feed_id ) ) {
+            return array(
+                'saved'     => false,
+                'msg'       => 'error',
+                'error_msg' => __( 'Feed not found.', 'rex-product-feed' ),
+            );
+        }
+
+        if ( ! current_user_can( 'edit_post', $feed_id ) ) {
+            return array(
+                'saved'     => false,
+                'msg'       => 'error',
+                'error_msg' => __( 'You are not allowed to edit this feed.', 'rex-product-feed' ),
+            );
+        }
+
+        $feed_data = Rex_Product_Feed_Data_Handle::parse_feed_config_payload( $payload );
+        if ( is_wp_error( $feed_data ) ) {
+            return array(
+                'saved'     => false,
+                'msg'       => 'error',
+                'error_msg' => $feed_data->get_error_message(),
+            );
+        }
+
+        if ( empty( $feed_data['rex_feed_products'] ) ) {
+            return array(
+                'saved'     => false,
+                'msg'       => 'error',
+                'error_msg' => __( "Your server's max_input_vars is too low to save this feed.", 'rex-product-feed' ),
+            );
+        }
+
+        $feed_actions = new Rex_Product_Feed_Actions();
+        $feed_actions->persist_feed_config( $feed_id, $feed_data );
+
+        return array(
+            'saved' => true,
+        );
+    }
+
+    /**
      * Get total number of products
      *
      * @param array $payload Payload.
@@ -357,10 +423,8 @@ class Rex_Product_Feed_Ajax {
      * @return int
      */
     private static function get_feed_product_count( $payload, $feed_id ) {
-        $feed_config = [];
-        if ( !empty( $payload[ 'feed_config' ] ) && is_string( $payload[ 'feed_config' ] ) ) {
-            wp_parse_str( $payload[ 'feed_config' ], $feed_config );
-        }
+        $parsed_config = Rex_Product_Feed_Data_Handle::parse_feed_config_payload( is_array( $payload ) ? $payload : array() );
+        $feed_config   = is_wp_error( $parsed_config ) ? array() : $parsed_config;
 
         $product_scope = !empty( $feed_config[ 'rex_feed_products' ] )
             ? sanitize_key( $feed_config[ 'rex_feed_products' ] )
@@ -761,23 +825,26 @@ class Rex_Product_Feed_Ajax {
      *
      * @param array $config Feed configs.
      *
-     * @return string
+     * @return array|string
      */
     public static function generate_feed( $config ) {
         try {
             $merchant = Rex_Product_Feed_Factory::build( $config );
-            if( $config[ 'info' ][ 'batch' ] === $config[ 'info' ][ 'total_batch' ] ) {
-                Rex_Product_Feed_Controller::update_feed_status( $config[ 'info' ][ 'post_id' ], 'completed', true );
-                update_post_meta( $config[ 'info' ][ 'post_id' ], '_rex_mas_last_sync', time() );
+            if ( $config['info']['batch'] === $config['info']['total_batch'] ) {
+                Rex_Product_Feed_Controller::update_feed_status( $config['info']['post_id'], 'completed', true );
+                update_post_meta( $config['info']['post_id'], '_rex_mas_last_sync', time() );
             }
+            $result = $merchant->make_feed();
+        } catch ( Exception $e ) {
+            return array(
+                'msg'       => 'error',
+                'error_msg' => $e->getMessage(),
+            );
         }
-        catch ( Exception $e ) {
-            return $e->getMessage();
-        }
-        $result         = $merchant->make_feed();
-        $publish_button = get_post_meta( $config[ 'info' ][ 'post_id' ], '_rex_feed_publish_btn', true );
-        if ( $config[ 'info' ][ 'batch' ] === $config[ 'info' ][ 'total_batch' ] && 'rex-bottom-preview-btn' !== $publish_button ) {
-            Rex_Feed_Product_Count_Guard::accept_manual_run( $config[ 'info' ][ 'post_id' ] );
+
+        $publish_button = get_post_meta( $config['info']['post_id'], '_rex_feed_publish_btn', true );
+        if ( $config['info']['batch'] === $config['info']['total_batch'] && 'rex-bottom-preview-btn' !== $publish_button ) {
+            Rex_Feed_Product_Count_Guard::accept_manual_run( $config['info']['post_id'] );
         }
         return $result;
     }

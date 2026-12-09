@@ -580,4 +580,117 @@ class Rex_Product_Feed_Data_Handle {
         }
 
     }
+
+    /**
+     * Parse a feed configuration payload with max_input_vars truncation detection
+     * and JSON decoding for attribute mappings (fc), custom filters (ff), and feed rules (fr).
+     *
+     * @since 7.16.4
+     *
+     * @param array    $payload        AJAX payload containing feed_config and optional fc_json/ff_json/fr_json.
+     * @param int|null $max_input_vars Optional max_input_vars override for testing. Defaults to PHP ini value.
+     * @return array|WP_Error Parsed configuration array, or WP_Error on truncation or invalid JSON.
+     */
+    public static function parse_feed_config_payload( array $payload, ?int $max_input_vars = null ) {
+        $limit      = null !== $max_input_vars ? $max_input_vars : (int) ini_get( 'max_input_vars' );
+        $raw_config = isset( $payload['feed_config'] ) && is_string( $payload['feed_config'] ) ? $payload['feed_config'] : '';
+
+        $raw_pair_count = '' !== $raw_config ? ( substr_count( $raw_config, '&' ) + 1 ) : 0;
+        $reported_count = isset( $payload['feed_config_var_count'] ) ? absint( $payload['feed_config_var_count'] ) : 0;
+
+        if ( $limit > 0 && ( $raw_pair_count > $limit || $reported_count > $limit ) ) {
+            return new WP_Error(
+                'rex_feed_max_input_vars_exceeded',
+                __( "Your server's max_input_vars is too low to save this feed.", 'rex-product-feed' )
+            );
+        }
+
+        $parsed = array();
+        if ( '' !== $raw_config ) {
+            wp_parse_str( $raw_config, $parsed );
+        }
+
+        $json_fields = array(
+            'fc_json' => 'fc',
+            'ff_json' => 'ff',
+            'fr_json' => 'fr',
+        );
+
+        foreach ( $json_fields as $json_key => $target_key ) {
+            if ( ! isset( $payload[ $json_key ] ) || ! is_string( $payload[ $json_key ] ) || '' === $payload[ $json_key ] ) {
+                continue;
+            }
+
+            $decoded = self::decode_json_rows( $payload[ $json_key ] );
+            if ( is_wp_error( $decoded ) ) {
+                return $decoded;
+            }
+
+            $parsed[ $target_key ] = $decoded;
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * Decode and sanitize a JSON-encoded row structure (fc, ff, or fr).
+     *
+     * @since 7.16.4
+     *
+     * @param string $json Raw JSON string from the request payload.
+     * @return array|WP_Error Decoded and sanitized rows array, or WP_Error on invalid JSON.
+     */
+    public static function decode_json_rows( string $json ) {
+        $unslashed = function_exists( 'wp_unslash' ) ? wp_unslash( $json ) : stripslashes( $json );
+        $decoded   = json_decode( $unslashed, true );
+
+        if ( JSON_ERROR_NONE !== json_last_error() ) {
+            $decoded = json_decode( $json, true );
+        }
+
+        if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) ) {
+            return new WP_Error(
+                'rex_feed_invalid_json_rows',
+                __( 'Invalid feed configuration payload. Please reload the page and try again.', 'rex-product-feed' )
+            );
+        }
+
+        return self::sanitize_decoded_rows( $decoded );
+    }
+
+    /**
+     * Recursively sanitize decoded row arrays while preserving intentional
+     * leading/trailing spaces in prefix and suffix values.
+     *
+     * @since 7.16.4
+     *
+     * @param array $rows Decoded row array.
+     * @return array Sanitized row array.
+     */
+    private static function sanitize_decoded_rows( array $rows ): array {
+        $sanitized = array();
+
+        foreach ( $rows as $key => $value ) {
+            $clean_key = is_int( $key ) ? $key : sanitize_key( (string) $key );
+
+            if ( is_array( $value ) ) {
+                $sanitized[ $clean_key ] = self::sanitize_decoded_rows( $value );
+                continue;
+            }
+
+            if ( ! is_scalar( $value ) && null !== $value ) {
+                continue;
+            }
+
+            $string_val = null === $value ? '' : (string) $value;
+            if ( 'prefix' === $clean_key || 'suffix' === $clean_key ) {
+                $string_val              = wp_check_invalid_utf8( $string_val );
+                $sanitized[ $clean_key ] = wp_strip_all_tags( $string_val );
+            } else {
+                $sanitized[ $clean_key ] = sanitize_text_field( $string_val );
+            }
+        }
+
+        return $sanitized;
+    }
 }

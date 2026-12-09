@@ -159,12 +159,18 @@ class Rex_Product_Feed_Google_merchant_promotion {
 
     /**
      * Setup the rules
-     * @param $info
+     *
+     * @since 7.16.4
+     *
+     * @param string|array $info Serialized feed config string or parsed array.
+     * @return void
+     * @throws Exception If payload parsing fails.
      */
-    protected function setup_feed_configs( $info ){
-        $feed_configs       = array();
-        parse_str( $info, $feed_configs );
-        $this->feed_config = isset( $feed_configs['fc'] ) ? $feed_configs['fc'] : array();
+    protected function setup_feed_configs( $info ) {
+        $feed_configs      = $this->parse_feed_config_input( $info );
+        $this->feed_config = isset( $feed_configs['fc'] ) && is_array( $feed_configs['fc'] )
+            ? ( function_exists( 'rex_feed_sanitize_row_keys' ) ? rex_feed_sanitize_row_keys( $feed_configs['fc'] ) : $feed_configs['fc'] )
+            : array();
         update_post_meta( $this->id, '_rex_feed_feed_config', $this->feed_config );
     }
 

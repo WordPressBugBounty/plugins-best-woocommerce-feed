@@ -1003,20 +1003,27 @@ HTML;
 	/**
 	 * Resolves the canonical feed URL, local path, and format from existing metadata.
 	 *
+	 * Only resolves URLs whose filename starts with `feed-{$feed_id}.` so a duplicated
+	 * feed with stale metadata can never back up, count, or restore another feed's file.
+	 *
+	 * @since 7.16.4 Enforced per-feed filename ownership (`feed-{id}.`).
+	 *
 	 * @param int $feed_id Product-feed post ID used to read the released URL and format metadata.
 	 *
 	 * @return array Canonical URL, validated local path, and normalized format.
 	 */
 	private static function get_canonical_file( $feed_id ) {
-		$url    = get_post_meta( $feed_id, '_rex_feed_xml_file', true );
-		$url    = $url ? $url : get_post_meta( $feed_id, 'rex_feed_xml_file', true );
-		$format = get_post_meta( $feed_id, '_rex_feed_feed_format', true );
-		$format = $format ? $format : get_post_meta( $feed_id, 'rex_feed_feed_format', true );
-		$format = sanitize_key( $format ? $format : 'xml' );
+		$feed_id = absint( $feed_id );
+		$url     = get_post_meta( $feed_id, '_rex_feed_xml_file', true );
+		$url     = $url ? $url : get_post_meta( $feed_id, 'rex_feed_xml_file', true );
+		$format  = get_post_meta( $feed_id, '_rex_feed_feed_format', true );
+		$format  = $format ? $format : get_post_meta( $feed_id, 'rex_feed_feed_format', true );
+		$format  = sanitize_key( $format ? $format : 'xml' );
+		$path    = $feed_id > 0 ? self::resolve_feed_url_to_path( $url, "feed-{$feed_id}." ) : '';
 
 		return array(
-			'url'    => esc_url_raw( $url ),
-			'path'   => self::resolve_feed_url_to_path( $url ),
+			'url'    => '' !== $path ? esc_url_raw( $url ) : '',
+			'path'   => $path,
 			'format' => $format,
 		);
 	}
@@ -1024,11 +1031,14 @@ HTML;
 	/**
 	 * Converts a plugin feed URL to a safe path inside the uploads rex-feed directory.
 	 *
-	 * @param string $url Feed URL whose filename is needed for backup, restore, or cleanup.
+	 * @since 7.16.4 Added optional `$required_prefix` to enforce per-feed filename ownership.
 	 *
-	 * @return string Validated local path, or an empty string for non-plugin/external URLs.
+	 * @param string $url             Feed URL whose filename is needed for backup, restore, or cleanup.
+	 * @param string $required_prefix Optional required basename prefix (e.g. `feed-123.`).
+	 *
+	 * @return string Validated local path, or an empty string for non-plugin, external, or unowned URLs.
 	 */
-	private static function resolve_feed_url_to_path( $url ) {
+	private static function resolve_feed_url_to_path( $url, $required_prefix = '' ) {
 		$uploads  = wp_upload_dir();
 		$feed_url = trailingslashit( $uploads['baseurl'] ) . 'rex-feed/';
 		if ( ! is_string( $url ) || 0 !== strpos( $url, $feed_url ) ) {
@@ -1037,6 +1047,10 @@ HTML;
 
 		$file_name = wp_basename( wp_parse_url( $url, PHP_URL_PATH ) );
 		if ( ! $file_name || preg_match( '/[^A-Za-z0-9._-]/', $file_name ) ) {
+			return '';
+		}
+
+		if ( '' !== $required_prefix && 0 !== strpos( $file_name, $required_prefix ) ) {
 			return '';
 		}
 
