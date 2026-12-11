@@ -5,7 +5,7 @@ Tags: google shopping, Facebook catalog feed, google merchant center, woocommerc
 Requires at least: 6.7
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 7.16.4
+Stable tag: 7.16.5
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -14,6 +14,7 @@ Generate WooCommerce product feeds for 200+ marketplaces. Sell on Google Shoppin
 == Description ==
 
 RexFeed helps you map WooCommerce product information, check feeds for missing data, and keep prices and availability updated on your chosen schedule. Create accurate product feeds for Google Shopping, Facebook, TikTok, and 200+ other shopping channels. Rated 4.8/5 with 10,000+ active installations.
+
 
 [youtube https://youtu.be/shv3-tMqWWU?utm_source=repo&utm_medium=pfm_repo&utm_campaign=pfm-intro]
 
@@ -244,6 +245,9 @@ Product Feed Manager uses batch processing, scheduled actions and background fee
 
 Custom batch settings give you additional control over how feeds are generated on your hosting environment.
 
+== MCP Support ==
+If you have any AI platform connected to WordPress for MCP, you can instruct RexFeed to generate or update product feeds right from your AI platform.
+
 == Integrations and Compatibility == 
 
 Product Feed Manager for WooCommerce - RexFeed works with popular WooCommerce and WordPress tools, including:
@@ -420,6 +424,11 @@ You can use the WordPress support forum, product documentation, video tutorials,
 == Changelog ==
 
 = Product feed manager (Free) =
+
+= 7.16.5 (2026-12-11) =
+* Fix: Prevent fatal error on Product Feed Settings page by avoiding plugins_api() calls in System Status
+* Fix: Preserve first feed rule and custom filter group when updating feeds and ignore empty template filter groups during generation
+* Fix: Resolve Custom Filter category/tag values by name, slug, or ID using term_taxonomy_id and warn when a filter term is not found
 
 = 7.16.4 (2026-12-09) =
 * Security: Eliminate SSRF in feed preview by reading validated local preview files directly and restricting product-feed post type capabilities and legacy meta keys to shop administrators

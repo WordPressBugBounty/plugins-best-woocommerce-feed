@@ -237,14 +237,7 @@ class Rex_Product_Feed_Actions {
 		}
 
 		if ( isset( $feed_data['ff'] ) && is_array( $feed_data['ff'] ) ) {
-			$ff_rows = $feed_data['ff'];
-			if ( ! empty( $ff_rows ) ) {
-				reset( $ff_rows );
-				$first_key = key( $ff_rows );
-				if ( 0 !== (int) $first_key || ( is_array( $ff_rows[ $first_key ] ) && isset( $ff_rows[ $first_key ][0] ) && empty( $ff_rows[ $first_key ][0]['if'] ) ) ) {
-					unset( $ff_rows[ $first_key ] );
-				}
-			}
+			$ff_rows      = Rex_Product_Feed_Data_Handle::filter_valid_custom_filters( $feed_data['ff'] );
 			$sanitized_ff = function_exists( 'rex_feed_sanitize_row_keys' )
 				? rex_feed_sanitize_row_keys( $ff_rows, true )
 				: $ff_rows;
@@ -271,25 +264,7 @@ class Rex_Product_Feed_Actions {
 		}
 
 		if ( isset( $feed_data['fr'] ) && is_array( $feed_data['fr'] ) ) {
-			$fr_rows = $feed_data['fr'];
-			if ( ! empty( $fr_rows ) ) {
-				reset( $fr_rows );
-				unset( $fr_rows[ key( $fr_rows ) ] );
-			}
-			$valid_rules = array_values(
-				array_filter(
-					$fr_rows,
-					static function ( $rule ) {
-						if ( ! is_array( $rule ) ) {
-							return false;
-						}
-						$rule_if = ! empty( $rule['rules_if'] ) ? $rule['rules_if'] : ( $rule['cust_rules_if'] ?? '' );
-						return '' !== $rule_if
-							&& ! empty( $rule['rules_condition'] )
-							&& ! empty( $rule['rules_then'] );
-					}
-				)
-			);
+			$valid_rules = Rex_Product_Feed_Data_Handle::filter_valid_feed_rules( $feed_data['fr'] );
 			update_post_meta( $post_id, '_rex_feed_feed_config_rules', $valid_rules );
 			if ( empty( $valid_rules ) ) {
 				update_post_meta( $post_id, '_rex_feed_feed_rules_button', 'removed' );

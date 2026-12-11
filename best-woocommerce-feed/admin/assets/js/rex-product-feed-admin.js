@@ -1496,7 +1496,25 @@
      * @return {{feed_config: string, feed_config_var_count: number, fc_json: string, ff_json: string, fr_json: string}}
      */
     function rex_feed_serialize_form_payload() {
-        var fields = $("form").serializeArray();
+        var fields = $("form :input").filter(function () {
+            var fieldName = this.name || "";
+            if (fieldName.indexOf("ff[") === 0) {
+                var groupEl = this.closest ? this.closest(".rex-or-markup-area") : null;
+                if (groupEl && groupEl.style && "none" === groupEl.style.display) {
+                    return false;
+                }
+                var innerEl = this.closest ? this.closest(".flex-table-group-and-or-box-content") : null;
+                if (innerEl && innerEl.style && "none" === innerEl.style.display) {
+                    return false;
+                }
+            } else if (fieldName.indexOf("fr[") === 0) {
+                var rowEl = this.closest ? this.closest(".flex-table-row") : null;
+                if (rowEl && (rowEl.classList.contains("rexfeed-hidded-section") || (rowEl.style && "none" === rowEl.style.display))) {
+                    return false;
+                }
+            }
+            return true;
+        }).serializeArray();
         var scalarFields = [];
         var fcObj = {};
         var ffObj = {};

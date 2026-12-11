@@ -36,19 +36,25 @@ class Rex_Feed_System_Status {
 	}
 
 	/**
-	 * Get plugin info from wordpress.org
+	 * Get plugin info directly from the WordPress.org Plugin Info JSON API.
+	 *
+	 * Calls the HTTPS 1.2 JSON endpoint via wp_remote_get() instead of plugins_api() so
+	 * third-party plugins' plugins_api filters are never invoked and cannot break the page.
+	 *
+	 * @since 7.16.5
 	 *
 	 * @param string $slug Plugin slug.
 	 *
-	 * @return false|mixed
+	 * @return object|false Plugin info object on success, false otherwise.
 	 */
 	private static function get_plugin_info( $slug ) {
-		if ( empty( $slug ) ) {
+		$slug = sanitize_key( (string) $slug );
+		if ( '' === $slug ) {
 			return false;
 		}
 
 		$transient_key = 'wpfm_plugin_info_' . md5( $slug );
-		$cached_info = get_transient( $transient_key );
+		$cached_info   = get_transient( $transient_key );
 		if ( false !== $cached_info ) {
 			return is_object( $cached_info ) ? $cached_info : false;
 		}
@@ -58,40 +64,53 @@ class Rex_Feed_System_Status {
 			return false;
 		}
 
-		if ( ! function_exists( 'plugins_api' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/plugin-install.php';
-		}
-
-		// plugins_api() talks to api.wordpress.org over HTTPS and decodes JSON, so no response body is ever unserialized here.
-		add_filter( 'http_request_args', array( __CLASS__, 'limit_plugin_info_timeout' ), 10, 2 );
-		$info = plugins_api(
-			'plugin_information',
+		$url = add_query_arg(
 			array(
-				'slug'   => $slug,
-				'fields' => array(
-					'sections'    => false,
-					'screenshots' => false,
-					'versions'    => false,
+				'action'  => 'plugin_information',
+				'request' => array(
+					'slug'   => $slug,
+					'fields' => array(
+						'sections'    => false,
+						'screenshots' => false,
+						'versions'    => false,
+					),
 				),
+			),
+			'https://api.wordpress.org/plugins/info/1.2/'
+		);
+
+		$response = wp_remote_get(
+			$url,
+			array(
+				'timeout' => 5,
 			)
 		);
 
-		remove_filter( 'http_request_args', array( __CLASS__, 'limit_plugin_info_timeout' ), 10 );
+		if ( is_wp_error( $response ) ) {
+			set_transient( 'wpfm_plugin_api_unreachable', 1, 5 * MINUTE_IN_SECONDS );
+			return false;
+		}
 
-		if ( is_wp_error( $info ) || ! is_object( $info ) ) {
-			// Only transport failures carry the underlying error message as data; "plugin not found" does not.
-			if ( is_wp_error( $info ) && is_string( $info->get_error_data() ) && '' !== $info->get_error_data() ) {
-				set_transient( 'wpfm_plugin_api_unreachable', 1, 5 * MINUTE_IN_SECONDS );
-			} else {
-				// Plugins that are not on wordpress.org (premium, custom) will never resolve, so remember the miss.
-				set_transient( $transient_key, 'not_found', HOUR_IN_SECONDS );
-			}
+		$response_code = (int) wp_remote_retrieve_response_code( $response );
+		if ( $response_code >= 500 ) {
+			set_transient( 'wpfm_plugin_api_unreachable', 1, 5 * MINUTE_IN_SECONDS );
+			return false;
+		}
 
+		if ( 200 !== $response_code ) {
+			set_transient( $transient_key, 'not_found', HOUR_IN_SECONDS );
+			return false;
+		}
+
+		$info = json_decode( wp_remote_retrieve_body( $response ) );
+		if ( ! is_object( $info ) || isset( $info->error ) || ! isset( $info->version ) || ! is_string( $info->version ) || '' === $info->version ) {
+			// Plugins that are not on wordpress.org (premium, custom) will never resolve, so remember the miss.
+			set_transient( $transient_key, 'not_found', HOUR_IN_SECONDS );
 			return false;
 		}
 
 		set_transient( $transient_key, $info, 12 * HOUR_IN_SECONDS );
-		
+
 		return $info;
 	}
 
@@ -127,7 +146,7 @@ class Rex_Feed_System_Status {
 			$installed_version = WPFM_VERSION;
 			$latest_version    = self::get_plugin_info( 'best-woocommerce-feed' );
 
-			if ( is_object( $latest_version ) && version_compare( $latest_version->version, $installed_version, '>' ) ) {
+			if ( is_object( $latest_version ) && ! empty( $latest_version->version ) && version_compare( $latest_version->version, $installed_version, '>' ) ) {
 				$message = $installed_version . " - You are not using the latest version of Product Feed Manager for WooCommerce. Update Product Feed Manager for WooCommerce plugin to its latest version: " . $latest_version->version;
 			}
 			else {
@@ -227,7 +246,7 @@ class Rex_Feed_System_Status {
 		$installed_version = ( function_exists( 'WC' ) ) ? WC()->version : '1.0.0';
 		$latest_version    = self::get_plugin_info( 'woocommerce' );
 
-		if ( !empty( $latest_version->version ) && version_compare( $latest_version->version, $installed_version, '>' ) ) {
+		if ( is_object( $latest_version ) && ! empty( $latest_version->version ) && version_compare( $latest_version->version, $installed_version, '>' ) ) {
 			$message = $installed_version . " - You are not using the latest version of WooCommerce. Update WooCommerce plugin to its latest version: " . $latest_version->version;
 		}
 		else {
@@ -317,18 +336,11 @@ class Rex_Feed_System_Status {
 				if($plugin['name'] === 'Product Feed Manager for WooCommerce'){
 					continue;
 				}
-				$slug = !empty( $plugin[ 'plugin' ] ) ? $plugin[ 'plugin' ] : '';
-				$slug = explode( '/', $slug );
-
-				$version_latest = array();
-				if ( isset( $slug[ 0 ] ) ) {
-					$version_latest = self::get_plugin_info( $slug[ 0 ] );
-				}
 				$new_version = '';
 				$status      = 'success';
 
-				if ( is_object( $version_latest ) && isset( $version_latest->version ) && version_compare( $plugin[ 'version' ], $version_latest->version, '<' ) ) {
-					$new_version = ' (Latest: ' . $version_latest->version . ')';
+				if ( ! empty( $plugin['version'] ) && ! empty( $plugin['version_latest'] ) && version_compare( $plugin['version'], $plugin['version_latest'], '<' ) ) {
+					$new_version = ' (Latest: ' . $plugin['version_latest'] . ')';
 					$status      = 'error';
 				}
 
@@ -448,12 +460,10 @@ class Rex_Feed_System_Status {
 			if ( $plugin['name'] === 'Product Feed Manager for WooCommerce' || $plugin['name'] === 'Product Feed Manager for WooCommerce - Pro' || $plugin['name'] === 'WooCommerce' ) {
 				continue;
 			}
-			$slug = !empty( $plugin[ 'plugin' ] ) ? explode( '/', $plugin[ 'plugin' ] )[0] : '';
-			$version_latest = $slug ? self::get_plugin_info( $slug ) : array();
 			$sub_message = '';
 			$status      = 'success';
-			if ( is_object( $version_latest ) && isset( $version_latest->version ) && version_compare( $plugin[ 'version' ], $version_latest->version, '<' ) ) {
-				$sub_message = 'Latest: ' . $version_latest->version;
+			if ( ! empty( $plugin['version'] ) && ! empty( $plugin['version_latest'] ) && version_compare( $plugin['version'], $plugin['version_latest'], '<' ) ) {
+				$sub_message = 'Latest: ' . $plugin['version_latest'];
 				$status      = 'error';
 			}
 			$groups['plugin_versions']['items'][] = array(

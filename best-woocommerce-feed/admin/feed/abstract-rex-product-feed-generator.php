@@ -684,26 +684,22 @@ abstract class Rex_Product_Feed_Abstract_Generator
         }
 
         if ( $this->custom_filter_option ) {
-            foreach ( $this->feed_filters as $group_key => $filters ) {
-                // Skip if it's an empty filter group
-                if (isset($filters[$group_key]) && empty($filters[$group_key]['if']) && empty($filters[$group_key]['condition']) && empty($filters[$group_key]['value']) && empty($filters[$group_key]['then'])) {
-                    continue;
-                }
-
-                foreach( $filters as $filter_key => $filter ) {
-                    // Skip the 'cfo' key as it's not a filter condition
-                    if ($filter_key === 'cfo' || !is_numeric($filter_key)) {
+            $valid_filters = Rex_Product_Feed_Data_Handle::filter_valid_custom_filters( is_array( $this->feed_filters ) ? $this->feed_filters : array() );
+            foreach ( $valid_filters as $filters ) {
+                foreach ( $filters as $filter_key => $filter ) {
+                    // Skip the 'cfo' key as it's not a filter condition.
+                    if ( 'cfo' === $filter_key || ! is_numeric( $filter_key ) ) {
                         continue;
                     }
 
-                    // Ensure $filter is an array and has the required keys
-                    if (is_array($filter) && isset($filter['if'])) {
+                    // Ensure $filter is an array and has the required keys.
+                    if ( is_array( $filter ) && isset( $filter['if'] ) ) {
                         $if = $filter['if'];
 
-                        if ( $if === 'product_cats' || $if === 'product_tags' || $if === 'product_brands' ) {
-                            unset( $post_types[ 1 ] );
+                        if ( 'product_cats' === $if || 'product_tags' === $if || 'product_brands' === $if ) {
+                            unset( $post_types[1] );
                             $this->custom_filter_var_exclude = true;
-                            break 2; // Break out of both loops since we found what we're looking for
+                            break 2; // Break out of both loops since we found what we're looking for.
                         }
                     }
                 }
@@ -1028,43 +1024,25 @@ abstract class Rex_Product_Feed_Abstract_Generator
         $feed_rules_filters = $this->parse_feed_config_input( $info );
 
         if ( $this->custom_filter_option ) {
-            $this->feed_filters = !empty( $feed_rules_filters[ 'ff' ] ) ? $feed_rules_filters[ 'ff' ] : array();
-
-            reset( $this->feed_filters );
-            $key = key( $this->feed_filters );
-            unset( $this->feed_filters[ $key ] );
+            $raw_filters        = ! empty( $feed_rules_filters['ff'] ) && is_array( $feed_rules_filters['ff'] ) ? $feed_rules_filters['ff'] : array();
+            $this->feed_filters = Rex_Product_Feed_Data_Handle::filter_valid_custom_filters( $raw_filters );
 
             if ( function_exists( 'rex_feed_sanitize_row_keys' ) && is_array( $this->feed_filters ) ) {
                 $this->feed_filters = rex_feed_sanitize_row_keys( $this->feed_filters, true );
             }
 
-            // save the feed_rules_filter into feed post_meta.
-            if ( $this->batch == 1 && !empty( $this->feed_filters ) ) {
+            // Save the feed_rules_filter into feed post_meta.
+            if ( 1 == $this->batch ) {
                 update_post_meta( $this->id, '_rex_feed_feed_config_filter', $this->feed_filters );
             }
         }
 
-        if( $this->feed_rules_option ) {
-            $this->feed_rules = !empty( $feed_rules_filters[ 'fr' ] ) ? $feed_rules_filters[ 'fr' ] : array();
+        if ( $this->feed_rules_option ) {
+            $raw_rules        = ! empty( $feed_rules_filters['fr'] ) && is_array( $feed_rules_filters['fr'] ) ? $feed_rules_filters['fr'] : array();
+            $this->feed_rules = Rex_Product_Feed_Data_Handle::filter_valid_feed_rules( $raw_rules );
 
-            reset( $this->feed_rules );
-            $key = key( $this->feed_rules );
-            unset( $this->feed_rules[ $key ] );
-
-            $this->feed_rules = array_values( array_filter( $this->feed_rules, function( $rule ) {
-                if ( ! is_array( $rule ) ) {
-                    return false;
-                }
-
-                $rule_if = ! empty( $rule['rules_if'] ) ? $rule['rules_if'] : ( $rule['cust_rules_if'] ?? '' );
-
-                return '' !== $rule_if
-                    && ! empty( $rule['rules_condition'] )
-                    && ! empty( $rule['rules_then'] );
-            } ) );
-
-            if( 1 == $this->batch ) {
-                update_post_meta( $this->id, '_rex_feed_feed_config_rules', array_values( $this->feed_rules ) );
+            if ( 1 == $this->batch ) {
+                update_post_meta( $this->id, '_rex_feed_feed_config_rules', $this->feed_rules );
 
                 if ( empty( $this->feed_rules ) ) {
                     update_post_meta( $this->id, '_rex_feed_feed_rules_button', 'removed' );
@@ -1232,6 +1210,13 @@ abstract class Rex_Product_Feed_Abstract_Generator
             // for a per-request placeholder hash, so a clause cached by an earlier request (kept
             // byte-for-byte by Redis/Memcached) matches nothing and the feed comes out empty.
             $this->custom_filter_args = Rex_Product_Filter::get_custom_filter_where_query( $this->feed_filters );
+            if ( 1 === (int) $this->batch ) {
+                if ( ! empty( $this->custom_filter_args['unmatched_terms'] ) ) {
+                    update_post_meta( $this->id, '_rex_feed_custom_filter_warnings', $this->custom_filter_args['unmatched_terms'] );
+                } else {
+                    delete_post_meta( $this->id, '_rex_feed_custom_filter_warnings' );
+                }
+            }
             if( $this->tbatch === $this->batch ) {
                 // Clear clauses cached by older versions so they cannot linger in an object cache.
                 wpfm_purge_cached_data( "rexfeed_custom_filter_query_{$this->id}" );
@@ -1239,6 +1224,8 @@ abstract class Rex_Product_Feed_Abstract_Generator
             }
             add_filter( 'posts_where', array( $this, 'add_custom_filter_where_query' ) );
             add_filter( 'posts_join', array( $this, 'modify_join_query_for_custom_filter' ) );
+        } elseif ( 1 === (int) $this->batch ) {
+            delete_post_meta( $this->id, '_rex_feed_custom_filter_warnings' );
         }
 
         add_filter( 'posts_distinct', array( $this, 'set_distinct' ) );

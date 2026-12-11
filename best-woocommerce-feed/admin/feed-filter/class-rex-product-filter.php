@@ -369,20 +369,14 @@ class Rex_Product_Filter {
         $where                  = '';
         $term_exists            = false;
         $meta_keys              = [];
+        $unmatched_terms        = [];
         self::$meta_table_count = 0;
         self::$term_table_count = 0;
 
         $group_conditions = [];
 
-        // Remove the "first index" if it looks like an empty filter group
-        foreach ($filter_mappings as $gk => $group) {
-            if (is_array($group) && isset($group[$gk]) && empty($group[$gk]['if']) && empty($group[$gk]['condition']) && empty($group[$gk]['value']) && empty($group[$gk]['then'])) {
-                unset($filter_mappings[$gk]);
-            }
-        }
-
-        // Reindex the array for consistency
-        $filter_mappings = array_values($filter_mappings);
+        // Ignore empty filter groups (including reindexed hidden template rows) regardless of key order.
+        $filter_mappings = Rex_Product_Feed_Data_Handle::filter_valid_custom_filters( is_array( $filter_mappings ) ? $filter_mappings : array() );
 
         foreach ($filter_mappings as $group_key => $filters) {
             $filter_conditions = [];
@@ -417,23 +411,54 @@ class Rex_Product_Filter {
                     }
 
                     // Handle taxonomy filters
-                    $prefix = self::get_method_prefix($filter['if']);
-                    if ('postterm_' === $prefix) {
-                        $acf_attributes = [];
-                        if (defined('ACF_VERSION')) {
+                    $prefix = self::get_method_prefix( $filter['if'] );
+                    if ( 'postterm_' === $prefix ) {
+                        $acf_attributes = array();
+                        if ( defined( 'ACF_VERSION' ) ) {
                             $acf_attributes = Rex_Feed_Attributes::get_acf_fields();
                         }
                         self::$term_table_count++;
-                        $column   = $filter['if'];
-                        $taxonomy = preg_match('/^pa_/i', $column) || (!empty($acf_attributes['ACF Taxonomies']) && array_key_exists($column, $acf_attributes['ACF Taxonomies'])) ? $column : substr($column, 0, -1);
-                        $value    = self::get_term_id($value, $taxonomy);
+                        $column    = $filter['if'];
+                        $taxonomy  = preg_match( '/^pa_/i', $column ) || ( ! empty( $acf_attributes['ACF Taxonomies'] ) && array_key_exists( $column, $acf_attributes['ACF Taxonomies'] ) ) ? $column : substr( $column, 0, -1 );
+                        $raw_value = $value;
+                        $value     = self::get_term_id( $value, $taxonomy, $condition, $then );
 
-                        if (!$value) {
+                        if ( ! $value ) {
+                            self::$term_table_count--;
+
+                            if ( ! in_array( $condition, array( 'is_empty', 'is_not_empty' ), true ) ) {
+                                $unmatched_terms[] = array(
+                                    'taxonomy' => $taxonomy,
+                                    'value'    => (string) $raw_value,
+                                );
+
+                                if ( function_exists( 'wc_get_logger' ) ) {
+                                    wc_get_logger()->warning(
+                                        sprintf(
+                                            'Custom filter term not found for taxonomy "%1$s": "%2$s".',
+                                            $taxonomy,
+                                            (string) $raw_value
+                                        ),
+                                        array( 'source' => 'WPFM' )
+                                    );
+                                }
+
+                                // Prevent positive-match conditions from silently broadening the feed.
+                                $is_positive_match = ( 'inc' === $then && in_array( $condition, array( 'contain', 'equal_to' ), true ) )
+                                    || ( 'exc' === $then && in_array( $condition, array( 'dn_contain', 'nequal_to' ), true ) );
+                                if ( $is_positive_match ) {
+                                    $filter_cfo          = self::normalize_logical_operator( $filter['cfo'] ?? 'AND' );
+                                    $filter_conditions[] = array(
+                                        'condition' => '(1=0)',
+                                        'cfo'       => $filter_cfo,
+                                    );
+                                }
+                            }
                             continue;
                         }
 
                         $term_exists = true;
-                    } elseif ('postmeta_' === $prefix) {
+                    } elseif ( 'postmeta_' === $prefix ) {
                         self::$meta_table_count++;
                         $if          = preg_replace('/^va_pa_/i', 'attribute_pa_', $if);
                         $meta_keys[] = $if;
@@ -494,9 +519,10 @@ class Rex_Product_Filter {
         }
 
         return [
-            'where'       => $where,
-            'term_exists' => $term_exists,
-            'meta_keys'   => $meta_keys
+            'where'           => $where,
+            'term_exists'     => $term_exists,
+            'meta_keys'       => $meta_keys,
+            'unmatched_terms' => $unmatched_terms,
         ];
     }
 
@@ -773,20 +799,87 @@ class Rex_Product_Filter {
         elseif ('shipping_cost' === $taxonomy && method_exists(__CLASS__, 'handle_shipping_cost_filter_by_terms')) {
             return self::handle_shipping_cost_filter_by_terms($slug, $condition, $then);
         }
-        // Default term lookup by slug with fallback to ID
+        // Default term lookup by slug, then name, then numeric term ID.
         else {
-            $term = get_term_by('slug', $slug, $taxonomy);
-            if ( ( !$term || is_wp_error( $term ) ) && is_numeric( $slug ) ) {
+            $term = get_term_by( 'slug', $slug, $taxonomy );
+            if ( ! $term || is_wp_error( $term ) ) {
+                $term = get_term_by( 'name', $slug, $taxonomy );
+            }
+            if ( ( ! $term || is_wp_error( $term ) ) && is_numeric( $slug ) ) {
                 $term = get_term( (int) $slug, $taxonomy );
             }
         }
 
-        // Safely return term ID or null
-        if (!is_wp_error($term) && $term && isset($term->term_id)) {
-            return $term->term_id;
+        // Return term_taxonomy_id (queried by all postterm_* SQL clauses), falling back to term_id if unset.
+        if ( ! is_wp_error( $term ) && $term && ( isset( $term->term_taxonomy_id ) || isset( $term->term_id ) ) ) {
+            return isset( $term->term_taxonomy_id ) ? (int) $term->term_taxonomy_id : (int) $term->term_id;
         }
 
         return null;
+    }
+
+    /**
+     * Find taxonomy custom filter conditions whose value does not match any existing term.
+     *
+     * Supports both nested AND/OR filter groups and legacy flat filter arrays.
+     *
+     * @since 7.16.5
+     *
+     * @param array $filter_mappings Saved custom filter mappings from post meta.
+     * @return array<int,array{taxonomy:string,value:string}> Unmatched term entries.
+     */
+    public static function find_unmatched_taxonomy_filters( array $filter_mappings ): array {
+        if ( empty( $filter_mappings ) ) {
+            return array();
+        }
+
+        if ( function_exists( 'wpfm_restructure_custom_filter_args' ) ) {
+            $filter_mappings = wpfm_restructure_custom_filter_args( $filter_mappings );
+        }
+
+        $filter_mappings = Rex_Product_Feed_Data_Handle::filter_valid_custom_filters( $filter_mappings );
+        $acf_attributes  = defined( 'ACF_VERSION' ) ? Rex_Feed_Attributes::get_acf_fields() : array();
+        $unmatched       = array();
+        $seen            = array();
+
+        foreach ( $filter_mappings as $filters ) {
+            if ( ! is_array( $filters ) ) {
+                continue;
+            }
+            foreach ( $filters as $filter_key => $filter ) {
+                if ( 'cfo' === $filter_key || ! is_array( $filter ) || empty( $filter['if'] ) || empty( $filter['condition'] ) ) {
+                    continue;
+                }
+
+                $condition = sanitize_key( $filter['condition'] );
+                if ( in_array( $condition, array( 'is_empty', 'is_not_empty' ), true ) ) {
+                    continue;
+                }
+
+                if ( 'postterm_' !== self::get_method_prefix( $filter['if'] ) ) {
+                    continue;
+                }
+
+                $column    = $filter['if'];
+                $taxonomy  = preg_match( '/^pa_/i', $column ) || ( ! empty( $acf_attributes['ACF Taxonomies'] ) && array_key_exists( $column, $acf_attributes['ACF Taxonomies'] ) ) ? $column : substr( $column, 0, -1 );
+                $raw_value = isset( $filter['value'] ) && is_string( $filter['value'] ) ? trim( $filter['value'] ) : ( $filter['value'] ?? '' );
+                $then      = isset( $filter['then'] ) ? sanitize_key( $filter['then'] ) : null;
+                $resolved  = self::get_term_id( $raw_value, $taxonomy, $condition, $then );
+
+                if ( ! $resolved ) {
+                    $dedupe_key = $taxonomy . '|' . (string) $raw_value;
+                    if ( ! isset( $seen[ $dedupe_key ] ) ) {
+                        $seen[ $dedupe_key ] = true;
+                        $unmatched[]         = array(
+                            'taxonomy' => $taxonomy,
+                            'value'    => (string) $raw_value,
+                        );
+                    }
+                }
+            }
+        }
+
+        return $unmatched;
     }
 
     /**

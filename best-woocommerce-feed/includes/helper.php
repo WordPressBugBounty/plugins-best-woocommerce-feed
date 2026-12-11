@@ -543,9 +543,14 @@ if ( ! function_exists( 'wpfm_switch_site_lang' ) ) {
 
 if ( ! function_exists( 'rex_feed_get_roll_back_versions' ) ) {
 	/**
-	 * get rollback version of WPFM
+	 * Get rollback versions of WPFM from the WordPress.org Plugin Info JSON API.
 	 *
-	 * @return array|mixed
+	 * Calls the HTTPS 1.2 JSON endpoint via wp_remote_get() instead of plugins_api() so
+	 * third-party plugins' plugins_api filters are never invoked on the Settings page.
+	 *
+	 * @since 7.16.5
+	 *
+	 * @return string[] List of previous stable version numbers available for rollback.
 	 *
 	 * @src Inspired from Elementor roll back options
 	 */
@@ -553,24 +558,50 @@ if ( ! function_exists( 'rex_feed_get_roll_back_versions' ) ) {
 		$rollback_versions = get_transient( 'rex_feed_rollback_versions_' . WPFM_VERSION );
 		if ( false === $rollback_versions ) {
 			$max_versions = 5;
-			require_once ABSPATH . 'wp-admin/includes/plugin-install.php';
-			$plugin_information = plugins_api(
-				'plugin_information',
-				array(
-					'slug' => WPFM_SLUG,
-				)
-			);
-			if ( empty( $plugin_information->versions ) || ! is_array( $plugin_information->versions ) ) {
+			$slug         = defined( 'WPFM_SLUG' ) ? sanitize_key( (string) WPFM_SLUG ) : 'best-woocommerce-feed';
+			if ( '' === $slug ) {
 				return array();
 			}
 
-			natsort( $plugin_information->versions );
-			$plugin_information->versions = array_reverse( $plugin_information->versions );
+			$url = add_query_arg(
+				array(
+					'action'  => 'plugin_information',
+					'request' => array(
+						'slug'   => $slug,
+						'fields' => array(
+							'sections'    => false,
+							'screenshots' => false,
+							'versions'    => true,
+						),
+					),
+				),
+				'https://api.wordpress.org/plugins/info/1.2/'
+			);
+
+			$response = wp_remote_get(
+				$url,
+				array(
+					'timeout' => 5,
+				)
+			);
+
+			if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+				return array();
+			}
+
+			$plugin_information = json_decode( wp_remote_retrieve_body( $response ), true );
+			if ( ! is_array( $plugin_information ) || empty( $plugin_information['versions'] ) || ! is_array( $plugin_information['versions'] ) ) {
+				return array();
+			}
+
+			$versions = $plugin_information['versions'];
+			natsort( $versions );
+			$versions = array_reverse( $versions );
 
 			$rollback_versions = array();
 
 			$current_index = 0;
-			foreach ( $plugin_information->versions as $version => $download_link ) {
+			foreach ( $versions as $version => $download_link ) {
 				if ( $max_versions <= $current_index ) {
 					break;
 				}

@@ -145,24 +145,10 @@ class Rex_Product_Feed_Data_Handle {
             update_post_meta( $feed_id, '_rex_feed_product_condition', $data[ 'product_filter_condition' ] );
         }
 
-        if( isset( $data[ 'fr' ] ) ) {
-            reset( $data[ 'fr' ] );
-            $key = key( $data[ 'fr' ] );
-            unset( $data[ 'fr' ][ $key ] );
+        if ( isset( $data['fr'] ) && is_array( $data['fr'] ) ) {
+            $feed_rules = self::filter_valid_feed_rules( $data['fr'] );
 
-            $feed_rules = array_filter( $data['fr'], function( $rule ) {
-                if ( ! is_array( $rule ) ) {
-                    return false;
-                }
-
-                $rule_if = ! empty( $rule['rules_if'] ) ? $rule['rules_if'] : ( $rule['cust_rules_if'] ?? '' );
-
-                return '' !== $rule_if
-                    && ! empty( $rule['rules_condition'] )
-                    && ! empty( $rule['rules_then'] );
-            } );
-
-            update_post_meta( $feed_id, '_rex_feed_feed_config_rules', array_values( $feed_rules ) );
+            update_post_meta( $feed_id, '_rex_feed_feed_config_rules', $feed_rules );
 
             if ( empty( $feed_rules ) ) {
                 update_post_meta( $feed_id, '_rex_feed_feed_rules_button', 'removed' );
@@ -173,11 +159,9 @@ class Rex_Product_Feed_Data_Handle {
             ] );
         }
 
-        if( isset( $data[ 'ff' ] ) ) {
-            reset( $data[ 'ff' ] );
-            $key = key( $data[ 'ff' ] );
-            unset( $data[ 'ff' ][ $key ] );
-            update_post_meta( $feed_id, '_rex_feed_feed_config_filter', array_values( $data[ 'ff' ] ) );
+        if ( isset( $data['ff'] ) && is_array( $data['ff'] ) ) {
+            $feed_filters = self::filter_valid_custom_filters( $data['ff'] );
+            update_post_meta( $feed_id, '_rex_feed_feed_config_filter', $feed_filters );
             do_action( 'rex_product_feed_advanced_feature_used', $feed_id, [
                 'feature' => 'Custom Filter',
             ] );
@@ -579,6 +563,82 @@ class Rex_Product_Feed_Data_Handle {
             ] );
         }
 
+    }
+
+    /**
+     * Filter out empty feed rule rows (including hidden template rows) and reindex valid rules.
+     *
+     * @since 7.16.5
+     *
+     * @param array $rules Raw feed rules from form submission or post meta.
+     * @return array Reindexed array of valid feed rules.
+     */
+    public static function filter_valid_feed_rules( array $rules ): array {
+        $valid_rules = array_filter(
+            $rules,
+            static function ( $rule ) {
+                if ( ! is_array( $rule ) ) {
+                    return false;
+                }
+
+                $rule_if = ! empty( $rule['rules_if'] ) ? $rule['rules_if'] : ( $rule['cust_rules_if'] ?? '' );
+
+                return '' !== $rule_if
+                    && ! empty( $rule['rules_condition'] )
+                    && ! empty( $rule['rules_then'] );
+            }
+        );
+
+        return array_values( $valid_rules );
+    }
+
+    /**
+     * Filter out empty custom filter rows and template groups while preserving valid AND/OR groups.
+     *
+     * Replaces position-based template removal so reordered keys (e.g. JSON-encoded payloads)
+     * and legacy reindexed empty template groups are dropped by content rather than position.
+     *
+     * @since 7.16.5
+     *
+     * @param array $groups Raw custom filter groups from form submission or post meta.
+     * @return array Reindexed array of valid custom filter groups.
+     */
+    public static function filter_valid_custom_filters( array $groups ): array {
+        $valid_groups = array();
+
+        foreach ( $groups as $group ) {
+            if ( ! is_array( $group ) ) {
+                continue;
+            }
+
+            $clean_group = array();
+            if ( isset( $group['cfo'] ) && is_string( $group['cfo'] ) && '' !== $group['cfo'] ) {
+                $clean_group['cfo'] = $group['cfo'];
+            }
+
+            $has_valid_condition = false;
+            $condition_index     = 0;
+
+            foreach ( $group as $filter_key => $filter ) {
+                if ( 'cfo' === $filter_key || ! is_array( $filter ) ) {
+                    continue;
+                }
+
+                $has_value = isset( $filter['value'] ) || ( ! empty( $filter['condition'] ) && in_array( $filter['condition'], array( 'is_empty', 'is_not_empty' ), true ) );
+
+                if ( ! empty( $filter['if'] ) && ! empty( $filter['condition'] ) && ! empty( $filter['then'] ) && $has_value ) {
+                    $clean_group[ $condition_index ] = $filter;
+                    ++$condition_index;
+                    $has_valid_condition = true;
+                }
+            }
+
+            if ( $has_valid_condition ) {
+                $valid_groups[] = $clean_group;
+            }
+        }
+
+        return $valid_groups;
     }
 
     /**

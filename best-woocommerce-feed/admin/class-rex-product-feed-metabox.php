@@ -39,6 +39,7 @@ class Rex_Product_Metabox
         add_action( 'add_meta_boxes', array($this, 'rex_feed_upgrade_notice_section'));
         add_action( 'admin_notices', array( $this, 'rex_feed_feed_filter_settings_warning_popup' ) );
         add_action( 'admin_notices', array( $this, 'rex_feed_background_generation_notice' ) );
+        add_action( 'admin_notices', array( $this, 'rex_feed_custom_filter_warnings_notice' ) );
     }
 
 
@@ -405,6 +406,78 @@ class Rex_Product_Metabox
                     <span><?php esc_html_e( 'Cancel / Clear Batch', 'rex-product-feed' ); ?></span>
                     <i class="fa fa-spinner fa-pulse fa-fw" style="display: none;"></i>
                 </button>
+            </p>
+        </div>
+        <?php
+    }
+
+    /**
+     * Render a warning notice on the feed edit screen when a custom taxonomy filter value matches no term.
+     *
+     * @since 7.16.5
+     *
+     * @return void
+     */
+    public function rex_feed_custom_filter_warnings_notice() {
+        global $pagenow;
+        if ( 'post.php' !== $pagenow ) {
+            return;
+        }
+
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        $feed_id = isset( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0;
+        if ( ! $feed_id || 'product-feed' !== get_post_type( $feed_id ) ) {
+            return;
+        }
+
+        $custom_filter_enabled = get_post_meta( $feed_id, '_rex_feed_custom_filter_option', true );
+        if ( 'added' !== $custom_filter_enabled ) {
+            return;
+        }
+
+        $unmatched = array();
+        $saved     = get_post_meta( $feed_id, '_rex_feed_feed_config_filter', true );
+        if ( is_array( $saved ) && ! empty( $saved ) && class_exists( 'Rex_Product_Filter' ) ) {
+            $unmatched = Rex_Product_Filter::find_unmatched_taxonomy_filters( $saved );
+        } else {
+            $stored_warnings = get_post_meta( $feed_id, '_rex_feed_custom_filter_warnings', true );
+            if ( is_array( $stored_warnings ) ) {
+                $unmatched = $stored_warnings;
+            }
+        }
+
+        if ( empty( $unmatched ) ) {
+            return;
+        }
+
+        $formatted_items = array();
+        foreach ( $unmatched as $entry ) {
+            if ( ! is_array( $entry ) || ! isset( $entry['value'], $entry['taxonomy'] ) ) {
+                continue;
+            }
+            $formatted_items[] = sprintf(
+                '"%1$s" (%2$s)',
+                sanitize_text_field( (string) $entry['value'] ),
+                sanitize_key( (string) $entry['taxonomy'] )
+            );
+        }
+
+        if ( empty( $formatted_items ) ) {
+            return;
+        }
+        ?>
+        <div class="notice notice-warning rex-feed-notice">
+            <p>
+                <strong><?php esc_html_e( 'Custom Filter Warning:', 'rex-product-feed' ); ?></strong>
+                <?php
+                echo esc_html(
+                    sprintf(
+                        /* translators: %s: comma-separated list of unmatched term values and taxonomies */
+                        __( 'The following Custom Filter values did not match any existing term: %s. Please check the term name, slug, or ID in Product Filter > Custom Filter.', 'rex-product-feed' ),
+                        implode( ', ', $formatted_items )
+                    )
+                );
+                ?>
             </p>
         </div>
         <?php

@@ -463,9 +463,8 @@ class Rex_Product_Feed_Ajax {
             : get_post_meta( $feed_id, '_rex_feed_feed_config_filter', true );
         $feed_filters          = is_array( $feed_filters ) ? $feed_filters : [];
 
-        if ( $custom_filter_enabled && !empty( $feed_config[ 'ff' ] ) ) {
-            reset( $feed_filters );
-            unset( $feed_filters[ key( $feed_filters ) ] );
+        if ( $custom_filter_enabled ) {
+            $feed_filters = Rex_Product_Feed_Data_Handle::filter_valid_custom_filters( $feed_filters );
         }
 
         if ( $custom_filter_enabled && self::custom_filter_excludes_variations( $feed_filters ) ) {
