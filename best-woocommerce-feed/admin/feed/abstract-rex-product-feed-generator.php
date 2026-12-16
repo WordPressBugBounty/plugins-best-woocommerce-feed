@@ -1548,25 +1548,25 @@ abstract class Rex_Product_Feed_Abstract_Generator
                 return 'false';
             }
 
-            if ( file_exists( $file ) ) {
-                if ( $this->batch === 1 ) {
-                    $feed = new DOMDocument;
-                    $feed->loadXML( $this->feed );
-                    $this->feed = $feed->saveXML( $feed, LIBXML_NOEMPTYTAG );
+            if ( 1 === (int) $this->batch ) {
+                $this->feed = $this->format_xml_batch_items( (string) $this->feed );
 
-                    if ( $this->tbatch > 1 ) {
-                        $this->footer_replace();
-                    }
-                    $written = file_put_contents( $file, $this->feed, LOCK_EX );
-                }
-                else {
-                    $feed    = $this->get_items();
-                    $written = file_put_contents( $file, $feed, FILE_APPEND | LOCK_EX );
-                }
-            }
-            else {
                 if ( (int) $this->tbatch > 1 ) {
                     $this->footer_replace();
+                    $this->feed = rtrim( (string) $this->feed, "\r\n" ) . "\n";
+                }
+                $written = file_put_contents( $file, $this->feed, LOCK_EX );
+            }
+            elseif ( file_exists( $file ) ) {
+                $feed    = $this->get_items();
+                $written = file_put_contents( $file, $feed, FILE_APPEND | LOCK_EX );
+            }
+            else {
+                $this->feed = $this->format_xml_batch_items( (string) $this->feed );
+
+                if ( (int) $this->tbatch > 1 ) {
+                    $this->footer_replace();
+                    $this->feed = rtrim( (string) $this->feed, "\r\n" ) . "\n";
                 }
                 $written = file_put_contents( $file, $this->feed, FILE_APPEND | LOCK_EX );
             }
@@ -1892,6 +1892,153 @@ abstract class Rex_Product_Feed_Abstract_Generator
     }
 
     /**
+     * Resolve the XML item element tag name for the current merchant.
+     *
+     * Shared between batch 1 DOM formatting and batch 2..N item extraction so
+     * every XML merchant uses the same item element name across all batches.
+     *
+     * @since 7.16.6
+     *
+     * @param DOMDocument $feed Loaded XML document for the current batch.
+     * @return string XML element tag name representing a single feed item.
+     */
+    protected function get_xml_item_tag_name( DOMDocument $feed ): string {
+        $item_merchants = array(
+            'google', 'facebook', 'tiktok', 'twitter', 'pinterest', 'ciao', 'daisycon', 'instagram', 'whatsapp', 'liveintent',
+            'google_shopping_actions', 'google_express', 'doofinder', 'emarts', 'epoq', 'google_local_products_inventory',
+            'google_merchant_promotion', 'google_manufacturer_center', 'bing_image', 'rss', 'criteo', 'adcrowd',
+            'google_local_inventory_ads', 'compartner', 'bing', 'openai', 'chatgpt_ads', 'google_css_center', 'temu_seller_center',
+            'google_local_products', 'reddit_ads', 'drezzy', 'homedeco', 'fashiola', 'datatrics', 'listupp', 'adform',
+            'clubic', 'drm', 'job_board_io', 'kleding', 'shopalike', 'ladenzeile', 'whiskymarketplace', 'lyst',
+            'leguide', '123i', 'adtraction', 'webgains', 'incurvy', 'hotline', 'heureka_availability',
+        );
+
+        if ( in_array( $this->merchant, $item_merchants, true ) ) {
+            return 'item';
+        }
+
+        if ( 'ebay_mip' === $this->merchant ) {
+            return $feed->getElementsByTagName( 'product' )->length > 0 ? 'product' : 'productVariationGroup';
+        }
+
+        if ( 'custom' === $this->merchant ) {
+            return ! empty( $this->custom_wrapper ) ? (string) $this->custom_wrapper : 'product';
+        }
+
+        $merchant_tag_map = array(
+            'ceneo'         => 'o',
+            'heureka'       => 'SHOPITEM',
+            'zbozi'         => 'SHOPITEM',
+            'rakuten'       => 'SHOPITEM',
+            'domodi'        => 'SHOPITEM',
+            'glami'         => 'SHOPITEM',
+            'marktplaats'   => 'ad',
+            'gulog_gratis'  => 'ad',
+            'trovaprezzi'   => 'Offer',
+            'yandex'        => 'offer',
+            'rozetka'       => 'offer',
+            'admitad'       => 'offer',
+            'ibud'          => 'offer',
+            'homebook'      => 'offer',
+            'mirakl'        => 'offer',
+            'DealsForU'     => 'offer',
+            'google_review' => 'review',
+            'winesearcher'  => 'row',
+            'grupo_zap'     => 'Listing',
+            'hertie'        => 'Artikel',
+            'bloomville'    => 'CourseTemplate',
+            'indeed'        => 'job',
+            'jobbird'       => 'job',
+            'joblift'       => 'job',
+            'zap_co_il'     => 'PRODUCT',
+        );
+
+        if ( isset( $merchant_tag_map[ $this->merchant ] ) ) {
+            return $merchant_tag_map[ $this->merchant ];
+        }
+
+        return 'product';
+    }
+
+    /**
+     * Insert line breaks around each top-level item element in an XML batch via DOM.
+     *
+     * Keeps multi-tag closing wrappers (e.g. `</channel></rss>`) contiguous so
+     * merchant `footer_replace()` implementations continue to match, and never
+     * touches text or CDATA inside item elements.
+     *
+     * @since 7.16.6
+     *
+     * @param string $xml Raw XML string for the current batch.
+     * @return string Formatted XML string with one item per line, or the original XML if parsing fails.
+     */
+    protected function format_xml_batch_items( string $xml ): string {
+        if ( '' === trim( $xml ) ) {
+            return $xml;
+        }
+
+        $previous_use_errors = libxml_use_internal_errors( true );
+        $doc                 = new DOMDocument();
+        $loaded              = $doc->loadXML( $xml );
+        libxml_clear_errors();
+        libxml_use_internal_errors( $previous_use_errors );
+
+        if ( ! $loaded ) {
+            return $xml;
+        }
+
+        $item_tag_name = $this->get_xml_item_tag_name( $doc );
+        $items         = $doc->getElementsByTagName( $item_tag_name );
+        $top_items     = array();
+
+        for ( $i = 0; $i < $items->length; $i++ ) {
+            $item = $items->item( $i );
+            if ( ! $item || ! $item->parentNode ) {
+                continue;
+            }
+
+            // Skip nested elements that share the item tag name with an ancestor item.
+            $ancestor  = $item->parentNode;
+            $is_nested = false;
+            while ( $ancestor && XML_ELEMENT_NODE === $ancestor->nodeType ) {
+                if ( $ancestor->localName === $item->localName ) {
+                    $is_nested = true;
+                    break;
+                }
+                $ancestor = $ancestor->parentNode;
+            }
+
+            if ( ! $is_nested ) {
+                $top_items[] = $item;
+            }
+        }
+
+        foreach ( $top_items as $item ) {
+            $parent = $item->parentNode;
+            if ( ! $parent ) {
+                continue;
+            }
+
+            $prev = $item->previousSibling;
+            if ( ! $prev || XML_TEXT_NODE !== $prev->nodeType || "\n" !== substr( (string) $prev->nodeValue, -1 ) ) {
+                $parent->insertBefore( $doc->createTextNode( "\n" ), $item );
+            }
+
+            $next = $item->nextSibling;
+            if ( ! $next || XML_TEXT_NODE !== $next->nodeType || "\n" !== substr( (string) $next->nodeValue, 0, 1 ) ) {
+                if ( $next ) {
+                    $parent->insertBefore( $doc->createTextNode( "\n" ), $next );
+                } else {
+                    $parent->appendChild( $doc->createTextNode( "\n" ) );
+                }
+            }
+        }
+
+        $formatted = $doc->saveXML( $doc, LIBXML_NOEMPTYTAG );
+        return false !== $formatted ? $formatted : $xml;
+    }
+
+    /**
      * Get feed item as string
      *
      * @return string
@@ -1899,8 +2046,12 @@ abstract class Rex_Product_Feed_Abstract_Generator
     public function get_items()
     {
 
-        $feed = new DOMDocument;
-        $feed->loadXML( $this->feed );
+        $previous_use_errors = libxml_use_internal_errors( true );
+        $feed                = new DOMDocument();
+        $loaded              = '' !== trim( (string) $this->feed ) && $feed->loadXML( (string) $this->feed );
+        libxml_clear_errors();
+        libxml_use_internal_errors( $previous_use_errors );
+        $item_tag_name = $this->get_xml_item_tag_name( $feed );
 
         $google_merchants = [
             'google', 'facebook', 'tiktok', 'twitter', 'pinterest', 'ciao', 'daisycon', 'instagram', 'whatsapp', 'liveintent',
@@ -2207,13 +2358,14 @@ abstract class Rex_Product_Feed_Abstract_Generator
                 $this->feed_string_footer .= '</products>';
             }
         }
-        $str = '';
+        $node = $loaded ? $feed->getElementsByTagName( $item_tag_name ) : null;
+        $str  = '';
 
-        if ( !empty( $node ) ) {
+        if ( ! empty( $node ) ) {
             for ( $i = 0; $i < $node->length; $i++ ) {
                 $item = $node->item( $i );
-                if ( $item != NULL ) {
-                    $str .= $feed->saveXML( $item, LIBXML_NOEMPTYTAG );
+                if ( null !== $item ) {
+                    $str .= $feed->saveXML( $item, LIBXML_NOEMPTYTAG ) . "\n";
                 }
             }
         }
