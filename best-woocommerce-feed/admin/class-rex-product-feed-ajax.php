@@ -820,13 +820,41 @@ class Rex_Product_Feed_Ajax {
 
 
     /**
-     * Generate feed
+     * Generate one batch of a manual (browser-driven) feed run.
+     *
+     * Batch 1 refuses to start while a background run of the same feed is active, because it
+     * would delete that run's temp file. Every batch stamps `_rex_feed_last_active_time` so the
+     * scheduler does not start a background run on top of this one.
+     *
+     * @since 7.16.7 Refuses to start over an active background run; marks the feed failed on error.
      *
      * @param array $config Feed configs.
      *
      * @return array|string
      */
     public static function generate_feed( $config ) {
+        $feed_id        = absint( $config['info']['post_id'] ?? 0 );
+        $publish_button = $feed_id ? get_post_meta( $feed_id, '_rex_feed_publish_btn', true ) : '';
+
+        // Previews write their own temp file, so only a real run can collide with a background run.
+        if (
+            $feed_id
+            && 1 === (int) ( $config['info']['batch'] ?? 0 )
+            && 'rex-bottom-preview-btn' !== $publish_button
+            && function_exists( 'as_has_scheduled_action' )
+            && as_has_scheduled_action( 'rex_feed_regenerate_feed_batch', null, "wpfm-feed-{$feed_id}" )
+            && ( new Rex_Feed_Scheduler() )->is_feed_actively_processing( $feed_id )
+        ) {
+            return array(
+                'msg'       => 'error',
+                'error_msg' => __( 'This feed is already being updated in the background. Wait for it to finish, then try again.', 'rex-product-feed' ),
+            );
+        }
+
+        if ( $feed_id ) {
+            update_post_meta( $feed_id, '_rex_feed_last_active_time', time() );
+        }
+
         try {
             $merchant = Rex_Product_Feed_Factory::build( $config );
             if ( $config['info']['batch'] === $config['info']['total_batch'] ) {
@@ -835,15 +863,36 @@ class Rex_Product_Feed_Ajax {
             }
             $result = $merchant->make_feed();
         } catch ( Exception $e ) {
+            if ( $feed_id ) {
+                Rex_Product_Feed_Controller::update_feed_status( $feed_id, 'failed', true );
+                delete_post_meta( $feed_id, '_rex_feed_last_active_time' );
+                // The All Feeds "Failed" tooltip reads this; without it an older, unrelated error would show.
+                update_post_meta(
+                    $feed_id,
+                    '_rex_feed_last_error',
+                    array(
+                        'type'      => 'exception',
+                        'message'   => $e->getMessage(),
+                        'file'      => $e->getFile(),
+                        'line'      => $e->getLine(),
+                        'batch'     => (int) ( $config['info']['batch'] ?? 0 ),
+                        'timestamp' => time(),
+                    )
+                );
+            }
             return array(
                 'msg'       => 'error',
                 'error_msg' => $e->getMessage(),
             );
         }
 
-        $publish_button = get_post_meta( $config['info']['post_id'], '_rex_feed_publish_btn', true );
-        if ( $config['info']['batch'] === $config['info']['total_batch'] && 'rex-bottom-preview-btn' !== $publish_button ) {
-            Rex_Feed_Product_Count_Guard::accept_manual_run( $config['info']['post_id'] );
+        if ( $config['info']['batch'] === $config['info']['total_batch'] ) {
+            if ( $feed_id ) {
+                delete_post_meta( $feed_id, '_rex_feed_last_active_time' );
+            }
+            if ( 'rex-bottom-preview-btn' !== $publish_button ) {
+                Rex_Feed_Product_Count_Guard::accept_manual_run( $config['info']['post_id'] );
+            }
         }
         return $result;
     }
@@ -3581,7 +3630,8 @@ class Rex_Product_Feed_Ajax {
             Rex_Feed_Product_Count_Guard::begin_run( $feed_id, 'manual', $generation_started_at );
 
             if ( function_exists( 'as_unschedule_all_actions' ) ) {
-                as_unschedule_all_actions( 'rex_feed_regenerate_feed_batch', [], "wpfm-feed-{$feed_id}" );
+                // Empty hook cancels the whole group; with a hook set, Action Scheduler matches args exactly and batch actions always have args.
+                as_unschedule_all_actions( '', array(), "wpfm-feed-{$feed_id}" );
             }
 
             $offset = ( $start_batch - 1 ) * $per_batch;

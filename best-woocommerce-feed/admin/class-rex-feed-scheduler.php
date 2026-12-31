@@ -844,7 +844,8 @@ class Rex_Feed_Scheduler {
 
         // Exceeded timeout or orphaned state without start time: clean up stale actions and allow recovery
         if ( function_exists( 'as_unschedule_all_actions' ) ) {
-            as_unschedule_all_actions( 'rex_feed_regenerate_feed_batch', [], "wpfm-feed-{$feed_id}" );
+            // Empty hook cancels the whole group; with a hook set, Action Scheduler matches args exactly and batch actions always have args.
+            as_unschedule_all_actions( '', array(), "wpfm-feed-{$feed_id}" );
         }
         Rex_Feed_Job_Cleanup::cleanup_feed_batch_jobs( $feed_id );
 
@@ -985,7 +986,8 @@ class Rex_Feed_Scheduler {
 
                 // Clean up any stale scheduled actions for this feed before scheduling batches
                 if ( function_exists( 'as_unschedule_all_actions' ) ) {
-                    as_unschedule_all_actions( 'rex_feed_regenerate_feed_batch', [], "wpfm-feed-{$feed_id}" );
+                    // Empty hook cancels the whole group; with a hook set, Action Scheduler matches args exactly and batch actions always have args.
+                    as_unschedule_all_actions( '', array(), "wpfm-feed-{$feed_id}" );
                 }
 
                 $offset                     = 0;

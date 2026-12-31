@@ -1480,6 +1480,7 @@ abstract class Rex_Product_Feed_Abstract_Generator
      * Save the feed as XML file
      *
      * @return string
+     * @throws RuntimeException When an XML/RSS batch after the first finds its temp file missing (since 7.16.7).
      */
     protected function save_feed( $format )
     {
@@ -1562,13 +1563,9 @@ abstract class Rex_Product_Feed_Abstract_Generator
                 $written = file_put_contents( $file, $feed, FILE_APPEND | LOCK_EX );
             }
             else {
-                $this->feed = $this->format_xml_batch_items( (string) $this->feed );
-
-                if ( (int) $this->tbatch > 1 ) {
-                    $this->footer_replace();
-                    $this->feed = rtrim( (string) $this->feed, "\r\n" ) . "\n";
-                }
-                $written = file_put_contents( $file, $this->feed, FILE_APPEND | LOCK_EX );
+                // The temp file vanished mid-run (another run or an outside cleanup); a new file here would publish a partial feed.
+                $this->log_file_error( 'Temp feed file missing mid-run', $file );
+                throw new RuntimeException( sprintf( 'Temp feed file %s went missing at batch %d of %d. The live feed was not changed.', esc_html( basename( $file ) ), (int) $this->batch, (int) $this->tbatch ) );
             }
 
             if ( false === $written ) {

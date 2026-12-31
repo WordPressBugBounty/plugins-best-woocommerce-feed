@@ -5,7 +5,7 @@ Tags: google shopping, Facebook catalog feed, google merchant center, woocommerc
 Requires at least: 6.7
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 7.16.6
+Stable tag: 7.16.7
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -424,6 +424,12 @@ You can use the WordPress support forum, product documentation, video tutorials,
 == Changelog ==
 
 = Product feed manager (Free) =
+
+= 7.16.7 (2026-12-31) =
+* Fix: Stop scheduled XML/RSS feeds from publishing only part of the catalog when the temporary feed file goes missing during generation; the previous feed now stays live
+* Fix: Prevent manual and background updates of the same feed from running at the same time
+* Fix: Mark failed manual updates as failed and show the reason in All Feeds
+* Fix: Cancel leftover scheduled batches correctly before a feed update restarts
 
 = 7.16.6 (2026-12-15) =
 * Fix: Place each XML/RSS feed item on its own line across all batches to prevent line-length rejections on large catalogs
